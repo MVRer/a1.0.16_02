@@ -7,3 +7,7 @@
 # These are Windows script files and should use crlf
 *.bat           text eol=crlf
 
+
+# Registration lists every worker appends to: tools/merge-worker.sh merges them with tools/merge_json_lists.py
+# (both sides kept, valid JSON). A plain git merge, without that driver configured, merges them as text.
+src/gametest/resources/fabric.mod.json merge=a1016-json-lists

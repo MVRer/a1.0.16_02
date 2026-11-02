@@ -1,0 +1,132 @@
+# Dev workflow: the agent playbook
+
+How to build, test and run many worker agents on this repo without melting the laptop. Everything here is about the
+pipeline; none of it changes the mod or what a test checks. The same checks run as before: the whole server suite before
+anything is merged, the same gallery views, the same reviews. What changed is that the same work costs less.
+
+## The machine
+
+A MacBook Pro (Apple M5, 10 cores, 16 GB RAM) that overheats. What is heavy:
+
+| What | Memory | CPU |
+|---|---|---|
+| A game test server (`runGameTest`, `runGalleryPlans`) | up to 4.5 GB (4 GB heap) | 2 to 10 cores |
+| A game window (`gallery`, `runDevGallery`, client game tests) | 2 to 3 GB | several cores and the GPU |
+| A Gradle daemon | 0.3 to 1.2 GB (shrinks when idle) | 1 to 2 cores while compiling |
+
+**At most 2 or 3 heavy workers at once.** The build enforces part of it: game test servers and game windows started by
+this build take a **machine-wide slot** (file locks in `~/.gradle/a1016_02-slots`, shared by every worktree), at most
+**2 servers and 1 window** at a time. A build that finds them taken prints who holds them and waits. `-Pslots.servers=<n>`
+and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it runs one build).
+
+## Commands
+
+| To | Run |
+|---|---|
+| Compile while editing (seconds; no game) | `./gradlew compileGametestJava` |
+| Run some game tests | `./gradlew runGameTest -Ptests=SelfCreated3FindTests` |
+| ... one test | `./gradlew runGameTest -Ptests=SelfCreated3FindTests.someMethod` |
+| ... several groups | `./gradlew runGameTest -Ptests=VerifyScCostTests,verify_v12` (one test server each, one after another) |
+| A when-asked survey | `./gradlew runGameTest -Ptests=<Class.method> -Pask=sc3fill=4` |
+| The whole suite, the jar (the check before a merge) | `./gradlew build` |
+| The suite again with nothing changed | `./gradlew runGameTest --rerun` (otherwise it is up to date) |
+| Gallery screenshots, every exhibit and view in one window | `./gradlew gallery -Pgallery=00,16` (`all` for all) |
+| A real-terrain client run | `./gradlew gallery -Pask=sc2real -Pask.sc2real.only=<kinds,...>` |
+
+- **`-Ptests`** takes a test id glob (`*`, `?`), a prefix, or a CamelCase class name (optionally `.method`), turned into
+  the id the way Fabric names tests (`SelfCreated3FindTests` is `a1016_02_gametest:self_created3find_tests*`). Vanilla's
+  filter takes one glob, so each further pattern gets its own test server (`runGameTestPart2`, ...); a server starts in
+  about 6 seconds. No more `JAVA_TOOL_OPTIONS` or init scripts.
+- **`-Pask=<name>[=<value>],...`** sets `-Da1016_02.<name>=<value>` (default `true`) on the test servers and the client
+  test run: the surveys and the other switches that only run when asked. A value with commas: `-Pask.<name>=<value>`.
+  The surveys stay registered in the suite as before (without their switch they pass at once and cost nothing).
+- **Up to date.** `runGameTest` is skipped when nothing it reads changed since its last passing run: the classes and
+  resources on its classpath, `src/main/java` (some tests read the sources as text), `-Ptests` and `-Pask`. A failed run
+  is never up to date. So a second `./gradlew build` with no change takes seconds, not 8 to 12 minutes, and prints
+  `> Task :runGameTest UP-TO-DATE` instead of the "GAME TESTS COMPLETE" lines. **To repeat the suite on purpose** (a
+  verifier's "three runs in a row", hunting a flaky test): `./gradlew build runGameTest --rerun` each time; every one of
+  those runs the whole suite again. `--rerun-tasks` reruns every task, compilation included: for a from-scratch check.
+- **Where things are.** Report: `build/gametest-report.xml` (JUnit XML: failure names and messages). After a passing run
+  the logs, world and survey files are in `build/run/gameTest-last/`; after a failing run they stay in
+  `build/run/gameTest/` (`logs/latest.log`).
+- **The gallery window** opens behind what you are using and does not take the focus (SDL hints; Fabric's client game
+  tests render at a fixed size and ignore focus, so the PNGs are the same). `-Pgallery.focus` brings back the old way.
+  There is no headless path for the window on macOS; `./gradlew runGalleryPlans` (no window) still renders the plans.
+
+## What runs where
+
+- `./gradlew build` compiles, builds the jar and runs **the whole server suite** (`runGameTest` is wired into `check`).
+  CI (`.github/workflows/build.yml`) runs exactly that on every push. Nothing was taken out of it.
+- The client game tests (the gallery, the real-terrain runs) open a window and are never part of `build`.
+
+## Rules for workers
+
+1. **Work the fix out completely before testing.** Read, reason, write the whole change; compile with
+   `./gradlew compileGametestJava` as you go. A test run is for a finished piece, not for each small edit.
+2. **Iterate with `-Ptests`** on the classes you own. Run the whole suite **once**, when your piece is done, then commit.
+   Never run it twice in a row without a change (it would be up to date anyway), never "to be sure".
+3. **One game window at a time, machine-wide.** Put every exhibit id and view you need into **one** gallery run.
+   Don't re-run the gallery for a small tweak; batch the tweaks.
+4. **Own your files.** Each worker gets its own classes, test classes, test environments and doc sections. The shared
+   seams are set up front by the orchestrator: the gametest `fabric.mod.json` entries, design-table rows, registration
+   lists. Only append to a list you share; `tools/merge-worker.sh` merges the gametest `fabric.mod.json` itself. Don't
+   edit shared docs: put the text for them in your report.
+5. **Commit after each piece**, with a neutral message (no attribution lines, nothing about the secret layer's contents).
+6. **Keep your context lean.** `grep` first, read line ranges, `tail` logs, read failures from the JUnit report.
+7. **Stop cleanly.** Don't leave a game or a test server running. Never `./gradlew --stop` (it stops every worker's
+   daemons, busy ones included). Your idle daemon exits by itself after 10 minutes.
+8. **Report** in at most 15 lines: branch and last commit; what changed (files); the tests you ran (`-Ptests` subsets,
+   then the whole suite: "N of N passed"); gallery PNG paths if any; anything left open or that needs a decision.
+
+## For the orchestrator
+
+- **Start a round** with at most 3 heavy workers. Before they start: decide who owns which files, register every new
+  test class in the gametest `fabric.mod.json` in one commit (empty classes if need be), name the test environments,
+  add the design-table rows and doc sections the workers will fill.
+- **Merge** a finished branch: `tools/merge-worker.sh <branch> [<into>] [--build]` (default into `self-created`). It merges
+  in the worktree that has `<into>` checked out (if clean) or in `.claude/worktrees/merge-<into>`, kept between merges so
+  its build stays incremental. The gametest `fabric.mod.json` merges as a union (valid JSON, both sides' entries); other
+  conflicts stop for a person. `--build` then runs the whole suite on the merged code.
+- **Release**: `tools/release.sh --from <history-branch> -m "<neutral message>" [--version <v>] [--tag <t>]` builds the
+  history branch (whole suite, then the jar), puts its tree on `self-created` as one commit with that message (the
+  history branch keeps every commit), tags it, and prints the push and `gh release create` commands. `--push` runs them:
+  only on Mariano's word.
+- **Clean up**: `tools/clean-worktrees.sh` lists finished worktrees (clean, merged, unlocked, not in use); `--yes` removes
+  them. Branches always stay. `tools/stop-idle-daemons.sh --yes` stops idle Gradle daemons at the end of a round.
+
+## Measured (2026-10-29, this Mac, with another worker's server or window running too)
+
+CPU is the CPU seconds of the build's whole process tree (Gradle, its daemon, the test server).
+
+| | Before | After |
+|---|---|---|
+| Compile in a fresh worktree | 13 s, 47 CPU s | 6 s, 13 CPU s (classes from the shared build cache) |
+| `./gradlew build`, the whole suite (1222 tests) | 696 s, 1809 CPU s; the first try died at 9 min, test server out of heap | 552 s, 1709 CPU s, 1222 of 1222 |
+| `./gradlew build` again, nothing changed | 696 s, 1809 CPU s (the suite ran again) | 4 s, 11 CPU s (2 s with a warm daemon) |
+| A 13-test subset | 98 s, 138 CPU s (init script) | 98 s the first time; up to date (1 s) when repeated |
+| Two workers at once (that subset each) | peak 2.6 GB, 253 CPU s | peak 2.3 GB, 256 CPU s |
+| A third and fourth worker's suites | two more test servers (up to 4.4 GB each) | they wait for a slot |
+| An idle daemon | 820 to 880 MB | 610 to 700 MB, and it exits after 10 minutes |
+| One gallery window (`-Pgallery=00`, 19 PNGs) | 88 s, 101 CPU s; the window was in front 77 of 88 s | 86 s, 91 CPU s; never in front; same 21 files, same sizes |
+
+A gallery window costs about 20 s before its first view (Gradle, the game, the world) and 20 s more for the first
+view's chunks; each further view takes 2 to 5 s. So one run with every id and view is far cheaper than one run each. Two
+runs of the same exhibit never give byte-identical PNGs (two runs of the same build differed in up to 70 % of their pixels), so compare them by eye.
+
+## The settings, and why
+
+- `gradle.properties`: daemon heap 1 GB, metaspace capped at 512 MB, `G1PeriodicGCInterval` and the heap free ratios so
+  an idle daemon gives heap back to the OS; daemons exit after 10 minutes idle (the default is 3 hours); at most 2 Gradle
+  workers per build;
+  the configuration cache; the **build cache** (`~/.gradle/caches/build-cache-1`, shared by every worktree: a fresh
+  worktree fetches compiled classes instead of compiling them again).
+- The test server: a 4 GB heap (the JVM's own default on a 16 GB machine, pinned so every machine runs the suite alike)
+  and a GC log in its run folder (`gc.log`). The biggest batches (`world/sc2_heights` above all) keep 2.5 to 3.4 GB live, mostly vanilla's light engine copying its section maps (tens of MB each) for the
+  many chunks those tests load; G1 then spends a while in full collections, and one run out of several ran out of heap.
+  The parallel collector measured worse (more pauses and CPU), so G1 stays. A 5 GB heap would end the thrashing at about
+  1 GB more per server; that is a trade for the owner to make, not taken here.
+- `-Xmx4g` and the slots together cap what the game tests can take: 2 servers, about 9 GB, whatever the number of workers.
+- Minecraft 26.x ships unobfuscated, so Loom does not remap it; its shared cache lives in `~/.gradle/caches/fabric-loom`
+  and a worktree's own `.gradle/loom-cache` is small.
+- The cost tests' budgets read the server thread's CPU time (`CpuClock` in the gametest sources), not wall time: the
+  same budgets, measuring the same code, without the time a busy machine keeps the thread waiting.

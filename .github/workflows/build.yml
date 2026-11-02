@@ -55,4 +55,5 @@ jobs:
           path: |
             build/gametest-report.xml
             build/run/gameTest/logs/
+            build/run/gameTest-last/logs/
           if-no-files-found: ignore

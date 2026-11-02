@@ -71,8 +71,8 @@ public class VerifyScCostTests {
 			double setBlock = perCall(() -> level.setBlock(far, (flip[0]++ & 1) == 0 ? stone : dirt, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE), N / 20);
 			long changed = ledger.entries().stream().filter(e -> e.cause().equals(cause) && ledger.changedSince(e)).count();
 			A1016_02.LOGGER.info(String.format(Locale.ROOT,
-					"[verify] cost setBlock hook: nothing watched %.1f ns, %d watched (miss) %.1f ns, watched cell that holds %.1f ns; a whole setBlock %.0f ns",
-					idle, cells.size(), miss, hit, setBlock));
+					"[verify] cost setBlock hook (%s): nothing watched %.1f ns, %d watched (miss) %.1f ns, watched cell that holds %.1f ns; a whole setBlock %.0f ns",
+					CpuClock.kind(), idle, cells.size(), miss, hit, setBlock));
 			helper.assertTrue(changed == 0, "the measuring marked " + changed + " conversions changed");
 			helper.assertTrue(idle < 200 && miss < 300 && hit < 2000, String.format(Locale.ROOT, "the hook is not a lookup: %.1f / %.1f / %.1f ns", idle, miss, hit));
 		} finally {
@@ -121,8 +121,8 @@ public class VerifyScCostTests {
 			steps.tick(server);
 		}, ticks);
 		A1016_02.LOGGER.info(String.format(Locale.ROOT,
-				"[verify] cost per call: enabled() %.1f ns, 04 spawn rule (no window) %.1f ns, 06 step hook (no episode) %.1f ns; 06 tick with 8 participants %.0f ns per server tick",
-				enabled, spawn, step, perTick));
+				"[verify] cost per call (%s): enabled() %.1f ns, 04 spawn rule (no window) %.1f ns, 06 step hook (no episode) %.1f ns; 06 tick with 8 participants %.0f ns per server tick",
+				CpuClock.kind(), enabled, spawn, step, perTick));
 		helper.assertTrue(enabled < 500 && spawn < 500 && step < 500 && perTick < 20_000,
 				String.format(Locale.ROOT, "a hook is not cheap: %.1f / %.1f / %.1f / %.0f ns", enabled, spawn, step, perTick));
 		helper.succeed();
@@ -132,16 +132,16 @@ public class VerifyScCostTests {
 		return perCall(r, N);
 	}
 
-	/** Mean ns per call after a warm-up of a tenth as many. */
+	/** Mean ns per call after a warm-up of a tenth as many, in the server thread's CPU time ({@link CpuClock}). */
 	private static double perCall(Runnable r, int n) {
 		for (int i = 0; i < n / 10; i++) {
 			r.run();
 		}
-		long start = System.nanoTime();
+		long start = CpuClock.nanos();
 		for (int i = 0; i < n; i++) {
 			r.run();
 		}
-		return (System.nanoTime() - start) / (double) n;
+		return (CpuClock.nanos() - start) / (double) n;
 	}
 
 	private static double perBool(java.util.function.BooleanSupplier r) {

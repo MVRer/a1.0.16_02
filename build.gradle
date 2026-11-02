@@ -25,7 +25,11 @@ fabricApi {
 		modId = "a1016_02_gametest"
 		enableGameTests = true
 		enableClientGameTests = true
-		eula = true
+		// The EULA is still accepted (eula=true in each run folder), but by runGameTest itself (below), after Gradle has
+		// looked at the folder: Loom's own EULA task writes it before, which made a fresh worktree's second run look changed.
+		eula = false
+		// runGameTest also clears its own run folder when it really runs, so an up-to-date build keeps the last logs.
+		clearRunDirectory = false
 	}
 }
 
@@ -58,6 +62,10 @@ loom {
 
 		gameTest {
 			property("fabric-api.gametest.report-file", file("build/gametest-report.xml").absolutePath)
+			// The test server's JVM (docs/DEV_WORKFLOW.md): the 4 GB heap a 16 GB machine gets by default, pinned so every
+			// machine runs the suite alike, and a GC log beside the server's logs (the suite's biggest batches fill most of
+			// that heap; the log shows how close a run came).
+			vmArgs("-Xmx4g", "-Xlog:gc:file=gc.log")
 		}
 
 
@@ -75,6 +83,13 @@ loom {
 			property("a1016_02.gallery", galleryIds)
 			property("a1016_02.galleryRenderDistance", galleryRenderDistance)
 			property("a1016_02.galleryOut", galleryOut)
+			// The window opens behind whatever you are using instead of taking the focus (SDL3 hints; Minecraft sets
+			// neither). Fabric's client game tests ignore focus and size events and render at a fixed size, so the PNGs
+			// are the same. -Pgallery.focus brings back the old behaviour.
+			if (!providers.gradleProperty("gallery.focus").isPresent()) {
+				environmentVariable("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0")
+				environmentVariable("SDL_WINDOW_ACTIVATE_WHEN_RAISED", "0")
+			}
 		}
 
 		// Fallback A (docs/SELF_CREATED_2.md, SC2-0c): ./gradlew runDevGallery -Pgallery=00 runs the same script from the
@@ -171,6 +186,217 @@ def gameTestWorld = layout.buildDirectory.dir("run/gameTest/world")
 tasks.named("runGameTest") {
 	doFirst {
 		gameTestWorld.get().asFile.deleteDir()
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The dev pipeline (docs/DEV_WORKFLOW.md). Nothing here changes the mod, its jar, or what any game test checks.
+//
+// ./gradlew runGameTest -Ptests=<pattern>[,<pattern>...]  runs only the matching server game tests (for iterating; the
+//     whole suite still runs in build/check before anything is merged). A pattern is a test id glob (* and ?). Without a
+//     namespace it gets "a1016_02_gametest:"; without a wildcard it is a prefix; a CamelCase class name (optionally
+//     ".method") is turned into its test id the way Fabric names tests, so SelfCreated3FindTests means
+//     a1016_02_gametest:self_created3find_tests*. Vanilla's filter takes one glob, so each further pattern gets a test
+//     server of its own (runGameTestPart2, 3, ...), run one after another before runGameTest.
+// -Pask=<name>[=<value>][,...]  sets -Da1016_02.<name>=<value> (value defaults to true) on the game test servers and the
+//     client game test run: the switches of what only runs when asked (the surveys, the real-terrain client runs).
+//     Pair it with -Ptests to run just that survey. A value with commas: -Pask.<name>=<value>.
+// runGameTest is up to date when nothing it reads has changed (the classes and resources on its classpath, the mod's
+//     src/main/java, which some tests read as text, and the two options above), like Gradle's own test task. A failed run
+//     is never up to date. ./gradlew runGameTest --rerun runs it again anyway. After a passing run its logs, world and
+//     survey files are in build/run/gameTest-last; after a failing one they stay in build/run/gameTest.
+// Machine-wide slots: game test servers and game windows started by this build wait for a slot (file locks in the Gradle
+//     user home, shared by every worktree): at most 2 servers and 1 window at a time on this machine.
+//     -Pslots.servers=<n> / -Pslots.windows=<n> change that.
+// ---------------------------------------------------------------------------------------------------------------------
+
+abstract class MachineSlots implements org.gradle.api.services.BuildService<Params>, AutoCloseable {
+	interface Params extends org.gradle.api.services.BuildServiceParameters {
+		org.gradle.api.provider.Property<String> getLockDir()
+		org.gradle.api.provider.Property<String> getKind()
+		org.gradle.api.provider.Property<Integer> getSlots()
+	}
+
+	private static final org.gradle.api.logging.Logger LOG = org.gradle.api.logging.Logging.getLogger(MachineSlots)
+	private java.nio.channels.FileChannel channel
+	private java.nio.channels.FileLock lock
+
+	/** Blocks until this build holds one of the machine's slots of this kind. */
+	synchronized void acquire(String task) {
+		if (lock != null) {
+			return
+		}
+		File dir = new File(parameters.lockDir.get())
+		dir.mkdirs()
+		String kind = parameters.kind.get()
+		int slots = Math.max(1, parameters.slots.get())
+		boolean told = false
+		while (true) {
+			for (int i = 0; i < slots; i++) {
+				File file = new File(dir, kind + "-" + i + ".lock")
+				def ch = java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.CREATE,
+						java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)
+				java.nio.channels.FileLock got = null
+				try {
+					got = ch.tryLock()
+				} catch (java.nio.channels.OverlappingFileLockException ignored) {
+				}
+				if (got != null) {
+					ch.truncate(0)
+					ch.write(java.nio.ByteBuffer.wrap(("pid " + ProcessHandle.current().pid() + ": " + task + " since " + new Date() + "\n")
+							.getBytes("UTF-8")))
+					channel = ch
+					lock = got
+					return
+				}
+				ch.close()
+			}
+			if (!told) {
+				told = true
+				String holders = (0..<slots).collect { new File(dir, kind + "-" + it + ".lock") }.findAll { it.isFile() }
+						.collect { it.text.trim() }.join("; ")
+				LOG.lifecycle("${task}: waiting for one of the machine's ${slots} ${kind} slot(s); held by: ${holders}")
+			}
+			Thread.sleep(3000)
+		}
+	}
+
+	synchronized void release() {
+		try {
+			lock?.release()
+			channel?.close()
+		} finally {
+			lock = null
+			channel = null
+		}
+	}
+
+	@Override
+	void close() {
+		release()
+	}
+}
+
+def slotDir = new File(gradle.gradleUserHomeDir, "a1016_02-slots").absolutePath
+def serverSlot = gradle.sharedServices.registerIfAbsent("a1016ServerSlot", MachineSlots) {
+	parameters.lockDir.set(slotDir)
+	parameters.kind.set("server")
+	parameters.slots.set(providers.gradleProperty("slots.servers").map { it as Integer }.orElse(2))
+	maxParallelUsages = 1
+}
+def windowSlot = gradle.sharedServices.registerIfAbsent("a1016WindowSlot", MachineSlots) {
+	parameters.lockDir.set(slotDir)
+	parameters.kind.set("window")
+	parameters.slots.set(providers.gradleProperty("slots.windows").map { it as Integer }.orElse(1))
+	maxParallelUsages = 1
+}
+
+// -Ptests: Fabric names a test camelToSnake(ClassSimpleName + "_" + method) (TestAnnotationLocator).
+def testPatterns = providers.gradleProperty("tests").getOrElse("").split(",").collect { it.trim() }.findAll { !it.isEmpty() }.collect {
+	String p = it
+	if (p =~ /[A-Z]/) {
+		p = p.replace('.', '_').replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT)
+	}
+	if (!p.contains(":")) {
+		p = "a1016_02_gametest:" + p
+	}
+	if (!p.contains("*") && !p.contains("?")) {
+		p = p + "*"
+	}
+	p
+}
+// -Pask: the when-asked switches; -Pask.<name>=<value> for a value with commas in it.
+def asks = providers.gradleProperty("ask").getOrElse("").split(",").collect { it.trim() }.findAll { !it.isEmpty() }.collectEntries {
+	int eq = it.indexOf("=")
+	String name = eq < 0 ? it : it.substring(0, eq)
+	[(name.startsWith("a1016_02.") ? name : "a1016_02." + name): (eq < 0 ? "true" : it.substring(eq + 1))]
+} + providers.gradlePropertiesPrefixedBy("ask.").get().collectEntries { k, v -> ["a1016_02." + k.substring(4), v] }
+
+loom {
+	runs {
+		gameTest {
+			if (!testPatterns.isEmpty()) {
+				property("fabric-api.gametest.filter", testPatterns[0])
+			}
+			asks.each { k, v -> property(k, v) }
+		}
+		clientGameTest {
+			asks.each { k, v -> property(k, v) }
+		}
+		// Each further -Ptests pattern: a test server of its own, in its own folder, with its own report.
+		testPatterns.drop(1).eachWithIndex { pattern, i ->
+			create("gameTestPart${i + 2}") {
+				inherit(loom.runs.gameTest)
+				configName = "Game Test Part ${i + 2}"
+				ideConfigGenerated(false)
+				runDir = "build/run/gameTestPart${i + 2}"
+				property("fabric-api.gametest.filter", pattern)
+				property("fabric-api.gametest.report-file", file("build/gametest-report-part${i + 2}.xml").absolutePath)
+			}
+		}
+	}
+}
+
+def modSources = file("src/main/java")
+def testFilterInput = testPatterns.join(",")
+def askInput = asks.collect { k, v -> "${k}=${v}" }.sort().join(",")
+// (Not a range: Groovy's 2..<1 counts down.)
+def partTasks = testPatterns.drop(1).withIndex().collect { pattern, i -> "runGameTestPart${i + 2}".toString() }
+
+// A server test run's up-to-date state. Loom declares the run folder an input (@InputFiles), so after a passing run
+// everything the run wrote moves to <folder>-last (that run's logs, world and survey files), leaving the folder as the
+// run found it. A failing run leaves its files where they are, and the next build runs it again. The doFirst does what
+// Loom's clearRunDirectory did, only when the tests really run: a fresh folder (the EULA file stays).
+def trackGameTestRun = { String taskName, String runDir, File report, boolean ownEula ->
+	def dir = layout.buildDirectory.dir(runDir)
+	def last = layout.buildDirectory.dir(runDir + "-last")
+	tasks.named(taskName) {
+		inputs.dir(modSources).withPropertyName("modSources").withPathSensitivity(PathSensitivity.RELATIVE)
+		inputs.property("tests", testFilterInput)
+		inputs.property("asks", askInput)
+		outputs.file(report).withPropertyName("report")
+		doFirst {
+			File d = dir.get().asFile
+			d.listFiles()?.findAll { it.name != "eula.txt" }?.each { it.isDirectory() ? it.deleteDir() : it.delete() }
+			if (ownEula) {
+				d.mkdirs()
+				new File(d, "eula.txt").text = "eula=true\n"
+			}
+		}
+		doLast {
+			File d = dir.get().asFile
+			File l = last.get().asFile
+			l.deleteDir()
+			l.mkdirs()
+			d.listFiles()?.findAll { ownEula || it.name != "eula.txt" }?.each { java.nio.file.Files.move(it.toPath(), new File(l, it.name).toPath()) }
+		}
+	}
+}
+trackGameTestRun("runGameTest", "run/gameTest", file("build/gametest-report.xml"), true)
+tasks.named("runGameTest") {
+	dependsOn(partTasks)
+}
+partTasks.eachWithIndex { name, i ->
+	trackGameTestRun(name, "run/gameTestPart${i + 2}", file("build/gametest-report-part${i + 2}.xml"), true)
+}
+
+// The slots (outermost doFirst, so a waiting build has not touched anything yet). The doLast hands the slot back; if the
+// task fails, the build service hands it back when the build ends.
+def slotUser = { String name -> "${name} in ${projectDir}".toString() }
+(["runGameTest", "runGalleryPlans"] + partTasks).each { name ->
+	def who = slotUser(name)
+	tasks.named(name) {
+		usesService(serverSlot)
+		doFirst { serverSlot.get().acquire(who) }
+		doLast { serverSlot.get().release() }
+	}
+}
+["runClientGameTest", "runDevGallery"].each { name ->
+	def who = slotUser(name)
+	tasks.named(name) {
+		usesService(windowSlot)
+		doFirst { windowSlot.get().acquire(who) }
+		doLast { windowSlot.get().release() }
 	}
 }
 

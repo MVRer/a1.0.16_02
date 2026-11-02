@@ -148,8 +148,9 @@ public class VerifySc2CostTests {
 	 * server's player list, so the live visits, the 28 visitors and every per-participant look see them) and no scene
 	 * running. The budget is under {@value #IDLE_BUDGET_US} microseconds a tick for the whole wave (D-104's 20, raised to 25 by
 	 * round 3's D-118 for 32's sampler and the day log's rollover): the mean over the ticks, the slowest 0.5% left out (a busy
-	 * machine preempts the thread now and then; every-20 and every-100-tick work stays in). It is wall time: 3 to 5 a tick
-	 * on a quiet machine (R3-V), 21.9 once under a load of 12 (FIX-R3-C).
+	 * machine preempts the thread now and then; every-20 and every-100-tick work stays in). It is the server thread's CPU
+	 * time ({@link CpuClock}), the same budget: as wall time it was 3 to 5 a tick on a quiet machine (R3-V) and 21.9 once
+	 * under a load of 12 (FIX-R3-C), the machine's waiting counted in.
 	 */
 	@GameTest(environment = ENV, maxTicks = 1600)
 	public void theWaveIdleCostsUnderItsBudgetATick(GameTestHelper helper) {
@@ -173,20 +174,20 @@ public class VerifySc2CostTests {
 			if (at[0] >= ticks) {
 				return;
 			}
-			long total = 0;
+			// The tick's total is CPU time read once around all the hooks (CpuClock's resolution can be 1 us); each hook's
+			// share in the log line stays wall time.
+			long cpu0 = CpuClock.nanos();
 			try {
 				for (int i = 0; i < hooks.size(); i++) {
 					long t0 = System.nanoTime();
 					hooks.get(i).tick().accept(server);
-					long spent = System.nanoTime() - t0;
-					perHook[i][0] += spent;
-					total += spent;
+					perHook[i][0] += System.nanoTime() - t0;
 				}
 			} catch (RuntimeException e) {
 				cleanup.run();
 				throw e;
 			}
-			perTick[at[0]++] = total;
+			perTick[at[0]++] = CpuClock.nanos() - cpu0;
 		}).thenExecute(() -> {
 			joined.forEach(VerifySc2CostTests::leave);
 			long[] sorted = perTick.clone();
@@ -197,8 +198,9 @@ public class VerifySc2CostTests {
 			for (int i = 0; i < hooks.size(); i++) {
 				each.append(String.format(Locale.ROOT, "%s%s %.2f", i == 0 ? "" : ", ", hooks.get(i).name(), perHook[i][0] / (double) ticks / 1000.0));
 			}
-			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost idle, 2 taking part: %.2f us a tick (median %.2f, p99 %.2f, max %.2f); each hook us"
-					+ " a tick: %s", mean, sorted[sorted.length / 2] / 1000.0, sorted[sorted.length * 99 / 100] / 1000.0, sorted[sorted.length - 1] / 1000.0, each));
+			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost idle, 2 taking part (%s): %.2f us a tick (median %.2f, p99 %.2f, max %.2f);"
+					+ " each hook us a tick (wall time): %s", CpuClock.kind(), mean, sorted[sorted.length / 2] / 1000.0, sorted[sorted.length * 99 / 100] / 1000.0,
+					sorted[sorted.length - 1] / 1000.0, each));
 			helper.assertTrue(mean < IDLE_BUDGET_US, String.format(Locale.ROOT, "the second wave idle costs %.2f us a tick (budget %.0f): %s", mean,
 					IDLE_BUDGET_US, each));
 		}).thenSucceed();
@@ -291,31 +293,31 @@ public class VerifySc2CostTests {
 			helper.assertTrue(site.isPresent(), "setup: no site for the ring");
 			Optional<Rings.Scene> scene = rings.start(p.level, site.get(), sheep, List.of(), 20 * 60, true);
 			helper.assertTrue(scene.isPresent(), "setup: the ring did not start");
-			long t0 = System.nanoTime();
+			long t0 = CpuClock.nanos();
 			List<Mob> gathered = HeldBreath.gather(p.level, List.of(p.vec(17.5, 1.6, -8.5)), 48, 40, false);
-			breath[0] = (System.nanoTime() - t0) / 1000.0;
+			breath[0] = (CpuClock.nanos() - t0) / 1000.0;
 			helper.assertTrue(gathered.size() >= 40, "setup: gathered " + gathered.size());
-			t0 = System.nanoTime();
+			t0 = CpuClock.nanos();
 			int n = held.hold(p.level, gathered, p.vec(17.5, 2, 200), 160, List.of(), false);
-			breath[1] = (System.nanoTime() - t0) / 1000.0;
+			breath[1] = (CpuClock.nanos() - t0) / 1000.0;
 			helper.assertTrue(n >= 40, "held " + n);
 		}).thenExecuteFor(400, () -> {
-			long t0 = System.nanoTime();
+			long t0 = CpuClock.nanos();
 			rings.tick(p.level.getServer());
-			ringNanos[0] += System.nanoTime() - t0;
+			ringNanos[0] += CpuClock.nanos() - t0;
 			ringTicks[0]++;
-			t0 = System.nanoTime();
+			t0 = CpuClock.nanos();
 			held.tick(p.level.getServer());
-			breath[2] += System.nanoTime() - t0;
+			breath[2] += CpuClock.nanos() - t0;
 		}).thenExecute(() -> {
-			long t0 = System.nanoTime();
+			long t0 = CpuClock.nanos();
 			held.clear();
-			breath[3] = (System.nanoTime() - t0) / 1000.0;
+			breath[3] = (CpuClock.nanos() - t0) / 1000.0;
 			int steered = (int) sheep.stream().filter(MobTamperImpl.INSTANCE::isSteered).count();
 			double ring = ringNanos[0] / (double) ringTicks[0] / 1000.0;
 			double hold = breath[2] / 400.0 / 1000.0;
-			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost scenes: a ring of 14 (%d steered at the end) %.2f us a tick; a held breath of 40:"
-					+ " gathered %.0f us, held in one tick %.0f us, %.2f us a tick, let go %.0f us", steered, ring, breath[0], breath[1], hold, breath[3]));
+			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost scenes (%s): a ring of 14 (%d steered at the end) %.2f us a tick; a held breath of 40:"
+					+ " gathered %.0f us, held in one tick %.0f us, %.2f us a tick, let go %.0f us", CpuClock.kind(), steered, ring, breath[0], breath[1], hold, breath[3]));
 			rings.clear();
 			helper.assertTrue(ring < 500 && hold < 50 && breath[0] < 20_000 && breath[1] < 20_000,
 					String.format(Locale.ROOT, "a scene is not cheap: ring %.2f us a tick, hold %.2f us a tick, gather %.0f us, hold %.0f us", ring, hold, breath[0],
@@ -353,19 +355,19 @@ public class VerifySc2CostTests {
 			pack[0].begin();
 		}).thenExecuteFor(400, () -> {
 			long now = p.level.getServer().getTickCount();
-			long t0 = System.nanoTime();
+			long t0 = CpuClock.nanos();
 			pack[0].flush(now);
 			if (!pack[0].done() && now >= pack[0].nextStep()) {
 				pack[0].step(now);
 				steps[0]++;
 			}
-			nanos[0] += System.nanoTime() - t0;
+			nanos[0] += CpuClock.nanos() - t0;
 		}).thenExecute(() -> {
 			pack[0].stop(true, "measured");
 			double perTick = nanos[0] / 400.0 / 1000.0;
 			double perStep = steps[0] == 0 ? 0 : nanos[0] / (double) steps[0] / 1000.0;
-			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost hunts: a pack of 5 stalking, %d steps in 400 ticks: %.2f us a tick, %.0f us a step",
-					steps[0], perTick, perStep));
+			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost hunts (%s): a pack of 5 stalking, %d steps in 400 ticks: %.2f us a tick, %.0f us a step",
+					CpuClock.kind(), steps[0], perTick, perStep));
 			helper.assertTrue(steps[0] >= 30, "the pack stepped " + steps[0] + " times in 400 ticks (every 10 expected)");
 			helper.assertTrue(perTick < 500 && perStep < 5_000, String.format(Locale.ROOT, "the pack is not cheap: %.2f us a tick, %.0f us a step", perTick,
 					perStep));
@@ -399,16 +401,16 @@ public class VerifySc2CostTests {
 
 	// --- helpers ---
 
-	/** Mean ns per call after a warm-up of a tenth as many. */
+	/** Mean ns per call after a warm-up of a tenth as many, in the server thread's CPU time ({@link CpuClock}). */
 	private static double perCall(Runnable r, int n) {
 		for (int i = 0; i < n / 10; i++) {
 			r.run();
 		}
-		long start = System.nanoTime();
+		long start = CpuClock.nanos();
 		for (int i = 0; i < n; i++) {
 			r.run();
 		}
-		return (System.nanoTime() - start) / (double) n;
+		return (CpuClock.nanos() - start) / (double) n;
 	}
 
 	/** A player really in the server's list (Fabric's join runs), creative, at the world's spawn (as {@code MultiplayerCoreTests}' own). */

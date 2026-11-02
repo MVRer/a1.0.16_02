@@ -3,6 +3,7 @@ package com.forzacode.a1016_02.dig;
 import java.util.Locale;
 
 import com.forzacode.a1016_02.A1016_02;
+import com.forzacode.a1016_02.core.CpuClock;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -30,22 +31,23 @@ public class VerifyV12DigTests {
 		for (int i = 0; i < warm; i++) {
 			TunnelRun.detect(g.level, rig.crew.watch, g.at(38, 3, 3), Direction.EAST, rig.config.ladderMinRun, rig.config.ladderMinSealedShare);
 		}
-		long start = System.nanoTime();
+		// The server thread's CPU time (CpuClock): what the detector itself costs, whatever else the machine is running.
+		long start = CpuClock.nanos();
 		for (int i = 0; i < runs; i++) {
 			TunnelRun.detect(g.level, rig.crew.watch, g.at(38, 3, 3), Direction.EAST, rig.config.ladderMinRun, rig.config.ladderMinSealedShare);
 		}
-		double detectMicros = (System.nanoTime() - start) / 1000.0 / runs;
+		double detectMicros = (CpuClock.nanos() - start) / 1000.0 / runs;
 		for (int i = 0; i < warm / 10; i++) {
 			rig.check(Ladder.Rung.ONCE, alex);
 		}
-		start = System.nanoTime();
+		start = CpuClock.nanos();
 		for (int i = 0; i < runs / 10; i++) {
 			rig.check(Ladder.Rung.ONCE, alex);
 		}
-		double checkMicros = (System.nanoTime() - start) / 1000.0 / (runs / 10);
+		double checkMicros = (CpuClock.nanos() - start) / 1000.0 / (runs / 10);
 		double perTickPerPlayer = detectMicros / DigTicker.LADDER_TICKS;
-		A1016_02.LOGGER.info("[a1016] VERIFY ladder cost: detect {} us per call (a 32-cell run), {} us per player per tick; Ladder.check {} us per call",
-				String.format(Locale.ROOT, "%.2f", detectMicros), String.format(Locale.ROOT, "%.2f", perTickPerPlayer),
+		A1016_02.LOGGER.info("[a1016] VERIFY ladder cost ({}): detect {} us per call (a 32-cell run), {} us per player per tick; Ladder.check {} us per call",
+				CpuClock.kind(), String.format(Locale.ROOT, "%.2f", detectMicros), String.format(Locale.ROOT, "%.2f", perTickPerPlayer),
 				String.format(Locale.ROOT, "%.2f", checkMicros));
 		// A tick is 50 000 us: even 10 players underground at once should cost well under 1% of it.
 		helper.assertTrue(perTickPerPlayer * 10 < 500.0, "the detector costs " + perTickPerPlayer + " us per player per tick");
