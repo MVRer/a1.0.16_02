@@ -36,15 +36,13 @@ public class SelfCreated3ArchiveTests {
 	 * filled chunk by chunk as worldgen would: no built block of it (cobblestone, shelves, planks, logs) has a face on air or
 	 * water the plan did not open (the sky, a cave, a crevasse, a river or a cliff's air; its openings are its insides, its
 	 * ways' mouths, the well's crack, the pool), and SC2-H's audit is clean (no fluid in it, no leak, no cave into it, no
-	 * part in mid air). The same starts as version 2 are the control (the scan must see). Logs each chunk's fill time: the
-	 * checked fill's own (each start's noise read once, before, for both versions); {@code -Pask=sc3warm} times a second,
-	 * warm fill instead, as before (the shape's height reads and code run once).
+	 * part in mid air). The same starts as version 2 are the control (the scan must see; each start's noise is read once
+	 * for both). Logs each chunk's fill time.
 	 */
 	@GameTest(environment = "a1016_02:world/sc2_heights", maxTicks = 36000)
 	public void noWallOfItInSight(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
 		int perWorld = Integer.getInteger("a1016_02.sc3bury", 4);
-		boolean warm = Boolean.getBoolean("a1016_02.sc3warm");
 		List<Sc2RealNoise.World> worlds = List.of(Sc2RealNoise.normal(level, SelfCreated2HeightsTests.REAL_SEED), Sc2RealNoise.normal(level, 1L),
 				Sc2RealNoise.normal(level, 20261024L),
 				Sc2RealNoise.of(level, "amplified", Sc2RealNoise.PRESETS.get("amplified"), SelfCreated2HeightsTests.REAL_SEED, -64, 384));
@@ -102,20 +100,17 @@ public class SelfCreated3ArchiveTests {
 							slow.add(String.format(java.util.Locale.ROOT, "%.1f ms chunk %d %d of %s %s", ms, cx, cz, world.name(), ArchiveV3TestKit.part(shape, cx, cz)));
 						}
 					};
-					fillTimed(overlay, shape, world, level, lowest, warm ? null : time);
-					if (warm) {
-						fillTimed(new Overlay(base, true), shape, world, level, lowest, time);
-					}
+					fillTimed(overlay, shape, world, level, lowest, null);
+					// Timed: a second fill, warm (the noise read and the code run once), chunk by chunk as worldgen does.
+					fillTimed(new Overlay(base, true), shape, world, level, lowest, time);
 					List<String> exposed = ArchiveV3TestKit.exposed(shape, overlay, world.terrain(), minY, baseTop);
 					Sc2Audit.Report audit = Sc2Audit.of(shape, overlay, baseTop, List.of());
 					starts++;
 					Overlay.Base oldBase = noise.base(oldMinY, oldTop);
 					Overlay oldOverlay = new Overlay(oldBase, true);
 					ChunkTime oldTime = (cx, cz, ms) -> oldMillis.add(ms);
-					fillTimed(oldOverlay, old, world, level, lowest, warm ? null : oldTime);
-					if (warm) {
-						fillTimed(new Overlay(oldBase, true), old, world, level, lowest, oldTime);
-					}
+					fillTimed(oldOverlay, old, world, level, lowest, null);
+					fillTimed(new Overlay(oldBase, true), old, world, level, lowest, oldTime);
 					control += ArchiveV3TestKit.exposed(old, oldOverlay, world.terrain(), oldMinY, oldTop).size();
 					String at = world.name() + " " + world.seed() + " " + chunk + " " + sited.start().origin().toShortString();
 					if (!exposed.isEmpty()) {
@@ -170,18 +165,10 @@ public class SelfCreated3ArchiveTests {
 
 	/**
 	 * Fills {@code shape} into {@code overlay} chunk column by chunk column as worldgen does (what {@link Overlay#fill} does,
-	 * with the level's lowest block and top), timing each chunk if {@code time} is set: the noise under the box is read
-	 * first, so a chunk's time is the fill's own (the shape's first reads of the land's heights included).
+	 * with the level's lowest block and top), timing each chunk if {@code time} is set.
 	 */
 	private static void fillTimed(Overlay overlay, Shape shape, Sc2RealNoise.World world, ServerLevel level, int lowest, @org.jspecify.annotations.Nullable ChunkTime time) {
 		BoundingBox box = shape.box();
-		if (time != null) {
-			for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
-				for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
-					overlay.base(cx << 4, box.minY(), cz << 4);
-				}
-			}
-		}
 		for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
 			for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
 				BoundingBox column = new BoundingBox(cx << 4, lowest + 1, cz << 4, (cx << 4) + 15, world.maxY(), (cz << 4) + 15);
