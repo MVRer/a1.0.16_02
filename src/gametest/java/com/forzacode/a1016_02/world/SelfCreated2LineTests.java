@@ -614,8 +614,6 @@ public class SelfCreated2LineTests {
 
 	/** The real-noise test's recorded places (see {@link #theLineKeepsClearOfEveryPlaceOverTheRealNoise}), on the classpath of both layers. */
 	static final String PLACES_FIXTURE = "/a1016_02_fixtures/sc3line-places.txt";
-	/** The world the game test reads live and holds to the fixture (seed 1: one segment ends short of a place, one begins past one). */
-	static final long LIVE_SEED = 1L;
 	/** The worlds the survey reads, and the fixture records: SC2-H's seed, seed 1, then seeds drawn from a fixed seed. */
 	static List<Long> lineWorldSeeds(int worlds) {
 		java.util.Random seeds = new java.util.Random(0x19C1EAL);
@@ -725,8 +723,8 @@ public class SelfCreated2LineTests {
 	 * a band {@code PLACE_REACH} + the clearance + 256 round each half-axis's planned segment (wide, so the spacing rule sees
 	 * the places' neighbours), and {@link #checkLine} on them. Prints how many segments each way.
 	 *
-	 * <p>By default one world ({@link #LIVE_SEED}) is read live: its places must equal the fixture's
-	 * ({@link #PLACES_FIXTURE}), so the fixture cannot drift from worldgen, and the checks run on them;
+	 * <p>By default the three worlds ({@link #lineWorldSeeds}: SC2-H's seed, seed 1 and one more) are read live: their places
+	 * must equal the fixture's ({@link #PLACES_FIXTURE}), so the fixture cannot drift from worldgen, and the checks run on them;
 	 * {@code SelfCreated2LineTestsUnit} runs the same checks on every recorded world. With {@code -Da1016_02.sc3line=N}
 	 * ({@code -Pask=sc3line=N}; N 3 by default: SC2-H's seed, seed 1 and one more) N worlds are read live and checked, and
 	 * their places written to {@code sc3line-places.txt} in the run directory ({@code build/run/gameTest-last/} after a
@@ -738,7 +736,7 @@ public class SelfCreated2LineTests {
 		ServerLevel level = helper.getLevel();
 		String asked = System.getProperty("a1016_02.sc3line", "");
 		boolean survey = !asked.isEmpty() && !asked.equals("false");
-		List<Long> worldSeeds = survey ? lineWorldSeeds(Integer.getInteger("a1016_02.sc3line", 3)) : List.of(LIVE_SEED);
+		List<Long> worldSeeds = lineWorldSeeds(survey ? Integer.getInteger("a1016_02.sc3line", 3) : 3);
 		Map<Long, List<SelfCreated3FindTests.Place>> recorded = survey ? Map.of() : recordedPlaces();
 		List<String> fixture = new ArrayList<>();
 		Map<String, Holder<Structure>> structures = Sc2RealNoise.structures(level);
