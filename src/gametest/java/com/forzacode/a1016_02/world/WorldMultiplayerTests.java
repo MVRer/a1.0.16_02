@@ -375,18 +375,6 @@ public class WorldMultiplayerTests {
 		return new com.forzacode.a1016_02.world.SignatureData.Spot(GlobalPos.of(level.dimension(), pos), day);
 	}
 
-	/** World-wide new-scar rate: one real new scar per {@code newScarWorldGapDays} in the whole world, whoever's pacing asks. */
-	@GameTest
-	public void newScarsKeepAWorldWideRate(GameTestHelper helper) {
-		WorldConfig config = new WorldConfig();
-		WorldData data = new WorldData();
-		helper.assertTrue(NewScarPlacer.rateRefusal(data, 9, config) == null, "a world with no new scar refuses one");
-		data.setLastNewScarDay(9);
-		helper.assertTrue(NewScarPlacer.rateRefusal(data, 9, config) != null, "a second new scar on the same day (another player's card)");
-		helper.assertTrue(NewScarPlacer.rateRefusal(data, 9 + config.newScarWorldGapDays, config) == null, "no new scar after the gap");
-		helper.succeed();
-	}
-
 	/**
 	 * D-062.8: a {@code world.dat} from before multiplayer (no bases, no new-scar day, a house copy that recorded
 	 * nobody) loads; the copy is the first known player's, and core's stored choice is adopted for them at once

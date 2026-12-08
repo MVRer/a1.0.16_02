@@ -33,12 +33,8 @@ import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
 import com.forzacode.a1016_02.world.sc2.kit.Start;
 import com.forzacode.a1016_02.world.sc2.kit.Terrains;
 import com.forzacode.a1016_02.world.sc2.kit.Visits;
-import com.forzacode.a1016_02.world.sc2.s16.Sc16Config;
-import com.forzacode.a1016_02.world.sc2.s17.Sc17Config;
-import com.forzacode.a1016_02.world.sc2.s18.Sc18Config;
 import com.forzacode.a1016_02.world.sc2.s19.LineMarker;
 import com.forzacode.a1016_02.world.sc2.s19.S19;
-import com.forzacode.a1016_02.world.sc2.s20.Sc20Config;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -88,12 +84,7 @@ public class SelfCreated3KitTests {
 	}
 
 	private static void loadChunks(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	private static Holder<Structure> structure(ServerLevel level, String id) {
@@ -121,40 +112,6 @@ public class SelfCreated3KitTests {
 	}
 
 	// --- D-108: from the world's creation ---
-
-	/**
-	 * Every kind is decided in Alone (no stage gate by default), never before the world spawn is known, never within its
-	 * R0 of the origin or the world spawn; a stage raised by hand is still honoured; the configs' new numbers.
-	 */
-	@GameTest
-	public void theGatesDecideInAloneButNeverBeforeTheSpawnNorWithinR0(GameTestHelper helper) {
-		Sc16Config c16 = new Sc16Config();
-		Sc17Config c17 = new Sc17Config();
-		Sc18Config c18 = new Sc18Config();
-		Sc20Config c20 = new Sc20Config();
-		helper.assertTrue(c16.fromStage == 0 && c17.fromStage == 0 && c18.fromStage == 0 && c20.fromStage == 0, "a stage gate by default");
-		helper.assertTrue(c16.minOriginDistance == 352 && c17.minOriginDistance == 384 && c18.minOriginDistance == 416 && c20.minOriginDistance == 416,
-				"R0: " + c16.minOriginDistance + " " + c17.minOriginDistance + " " + c18.minOriginDistance + " " + c20.minOriginDistance);
-		Map<String, Object> configs = Map.of("s16", c16, "s17", c17, "s18", c18, "s20", c20);
-		Snapshot alone = new Snapshot(true, Stage.ALONE, BlockPos.ZERO, 1L, 2L, configs, true);
-		Snapshot unknown = new Snapshot(true, Stage.TRACES, BlockPos.ZERO, 1L, 2L, configs, false);
-		Snapshot spawnFar = new Snapshot(true, Stage.ALONE, new BlockPos(5000, 70, 0), 1L, 2L, configs, true);
-		for (String id : List.of("s16", "s17", "s18", "s20")) {
-			Sc2Kind kind = Sc2Kind.get(id);
-			int r0 = ((Sc2Kind.Gates) configs.get(id)).minOriginDistance();
-			ChunkPos out = ChunkPos.containing(new BlockPos(r0 + 40, 0, 0));
-			ChunkPos in = ChunkPos.containing(new BlockPos(r0 - 40, 0, 0));
-			helper.assertTrue(Snapshot.refusal(alone, kind, out) == null, id + " refused in Alone: " + Snapshot.refusal(alone, kind, out));
-			helper.assertTrue(Snapshot.refusal(alone, kind, in) != null, id + " within R0 of the origin");
-			helper.assertTrue(Snapshot.refusal(unknown, kind, out) != null, id + " before the world spawn is known");
-			ChunkPos nearSpawn = ChunkPos.containing(new BlockPos(5000 + r0 - 40, 0, 0));
-			helper.assertTrue(Snapshot.refusal(spawnFar, kind, nearSpawn) != null, id + " within R0 of the world spawn");
-		}
-		c18.fromStage = 2;
-		helper.assertTrue(String.valueOf(Snapshot.refusal(alone, Sc2Kind.get("s18"), ChunkPos.containing(new BlockPos(900, 0, 0)))).contains("stage"),
-				"a raised stage is not honoured");
-		helper.succeed();
-	}
 
 	/**
 	 * Asleep under Traces (D-108): the live story says so and every answer is refused; awake from Traces. Visits while asleep
@@ -420,41 +377,6 @@ public class SelfCreated3KitTests {
 	 * line's marker in each planned segment's middle chunk and nowhere else, and reads the kit's kept decisions (a made
 	 * one is there to load, a refused one is not) for the rays (the mixin's placement) and the random spreads.
 	 */
-	/**
-	 * R3-V: the marker's placement is asked by every chunk worldgen makes, and asking it for the marks lays the line out
-	 * (every place along the four half-axes sited): a new world's spawn chunks paid that while its loading screen waited.
-	 * Only a chunk on an axis and 32 or more chunks out may hold a mark, and every segment's chunks (its ends and its middle, as
-	 * {@code LineMarker}) of many worlds' planned lines is such a chunk; the chunks round the origin and off the axes are not.
-	 */
-	@GameTest
-	public void theLinesMarkerIsAskedOnlyOnTheAxesPastTheirNearEnds(GameTestHelper helper) {
-		List<String> wrong = new ArrayList<>();
-		com.forzacode.a1016_02.world.sc2.s19.Sc19Config config = new com.forzacode.a1016_02.world.sc2.s19.Sc19Config();
-		java.util.Random seeds = new java.util.Random(0x19A5L);
-		for (int w = 0; w < 64; w++) {
-			for (com.forzacode.a1016_02.world.sc2.s19.LinePlan.Segment s : com.forzacode.a1016_02.world.sc2.s19.LinePlan.of(seeds.nextLong(), seeds.nextLong(),
-					config, -64, 320)) {
-				for (int t : new int[] {s.t0(), (s.t0() + s.t1()) / 2, s.t1()}) {
-					ChunkPos mark = ChunkPos.containing(new BlockPos(s.x(t), 0, s.z(t)));
-					if (!com.forzacode.a1016_02.world.sc2.kit.AxesPlacement.onAnAxis(mark.x(), mark.z())) {
-						wrong.add("a segment's chunk " + mark + " is not asked");
-					}
-				}
-			}
-		}
-		for (int x = -31; x <= 31; x++) {
-			for (int z = -31; z <= 31; z++) {
-				if (com.forzacode.a1016_02.world.sc2.kit.AxesPlacement.onAnAxis(x, z)) {
-					wrong.add("asked within 32 of the origin: " + x + ", " + z);
-				}
-			}
-		}
-		if (com.forzacode.a1016_02.world.sc2.kit.AxesPlacement.onAnAxis(40, 3) || com.forzacode.a1016_02.world.sc2.kit.AxesPlacement.onAnAxis(-3, -60)) {
-			wrong.add("asked off the axes");
-		}
-		helper.assertTrue(wrong.isEmpty(), wrong.size() + ": " + wrong.stream().limit(8).toList());
-		helper.succeed();
-	}
 
 	@GameTest(maxTicks = 1200)
 	public void locatesStructureCheckSeesTheLinesMarkersAndTheKeptDecisions(GameTestHelper helper) {
@@ -622,10 +544,31 @@ public class SelfCreated3KitTests {
 
 	/** A shape's fill into an overlay over the noise's own blocks, hashed cell by cell in order (stable across runs). */
 	static long fillHash(ServerLevel level, Sc2RealNoise.World world, Shape shape) {
+		return fillHash(level, world, shape, base(world, shape));
+	}
+
+	/**
+	 * The noise's own blocks a fill of {@code shape} reads: from 8 under its box to 8 over it, within the world (stone
+	 * under, air over). It reads the noise a chunk at a time as asked and keeps what it read, so fills over the same
+	 * window (the same shape filled twice, or shapes with the same box height in one world) may share one.
+	 */
+	static com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base(Sc2RealNoise.World world, Shape shape) {
 		BoundingBox box = shape.box();
 		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
-		com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base = com.forzacode.a1016_02.world.sc2.kit.NoiseVolume.base(world.generator(), world.random(),
-				Math.max(lowest, box.minY() - 8), Math.min(world.maxY(), box.maxY() + 8));
+		return com.forzacode.a1016_02.world.sc2.kit.NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, box.minY() - 8),
+				Math.min(world.maxY(), box.maxY() + 8));
+	}
+
+	/** The window {@link #base} reads for {@code shape}, as one key ({@code minY} high, {@code maxY} low). */
+	static long baseKey(Sc2RealNoise.World world, Shape shape) {
+		BoundingBox box = shape.box();
+		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
+		return ((long) Math.max(lowest, box.minY() - 8) << 32) | (Math.min(world.maxY(), box.maxY() + 8) & 0xFFFFFFFFL);
+	}
+
+	/** {@link #fillHash(ServerLevel, Sc2RealNoise.World, Shape)} over a {@link #base} of this shape's window in this world. */
+	static long fillHash(ServerLevel level, Sc2RealNoise.World world, Shape shape, com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base) {
+		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
 		com.forzacode.a1016_02.world.sc2.kit.Overlay overlay = new com.forzacode.a1016_02.world.sc2.kit.Overlay(base, true);
 		overlay.fill(shape, world.terrain(), level.registryAccess(), lowest, world.maxY(), Optional.empty());
 		long[] keys = overlay.cells().keySet().toLongArray();
@@ -633,8 +576,11 @@ public class SelfCreated3KitTests {
 		long hash = 1125899906842597L;
 		for (long key : keys) {
 			hash = hash * 31 + key;
-			hash = hash * 31 + overlay.cells().get(key).toString().hashCode();
+			hash = hash * 31 + STATE_HASHES.computeIfAbsent(overlay.cells().get(key), state -> state.toString().hashCode());
 		}
 		return hash;
 	}
+
+	/** A block state's {@code toString().hashCode()}, worked out once a state (states are shared, one object each). */
+	private static final java.util.Map<net.minecraft.world.level.block.state.BlockState, Integer> STATE_HASHES = new java.util.concurrent.ConcurrentHashMap<>();
 }

@@ -13,7 +13,6 @@ import com.forzacode.a1016_02.core.Figure;
 import com.forzacode.a1016_02.core.FireResult;
 import com.forzacode.a1016_02.core.Remains;
 import com.forzacode.a1016_02.world.gen.Terrain;
-import com.forzacode.a1016_02.world.live.NewScarPlacer;
 import com.forzacode.a1016_02.world.sc2.kit.Answers;
 import com.forzacode.a1016_02.world.sc2.kit.Decided;
 import com.forzacode.a1016_02.world.sc2.kit.Fault;
@@ -955,12 +954,7 @@ public class SelfCreated3PyramidTests {
 	}
 
 	private static void load(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	private static void fill(ServerLevel level, BoundingBox box, BlockState state) {
@@ -1189,6 +1183,9 @@ public class SelfCreated3PyramidTests {
 				Sc2RealNoise.World world = Sc2RealNoise.normal(level, seed);
 				Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
 				int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
+				// The noise's blocks the fills read, one a window (minY, maxY) in this world: the same blocks whichever fill
+				// reads them first (NoiseVolume.base reads the noise as asked and keeps it).
+				Map<Long, Overlay.Base> bases = new java.util.HashMap<>();
 				for (int[] c : SelfCreated2HeightsTests.CENTRES) {
 					for (ChunkPos chunk : Sc2RealNoise.candidates(world, placement, c[0], c[1], 2400, 4)) {
 						Sc2Structure.Sited sited = SelfCreated2HeightsTests.sited(world, structure, kind, chunk, snapshot);
@@ -1209,8 +1206,9 @@ public class SelfCreated3PyramidTests {
 							BlockPos mouth = shape.local(0, -1, shape.halfWidth());
 							BlockPos out = shape.local(0, -1, shape.halfWidth() + shape.slotLength());
 							crossing += (mouth.getX() >> 4) != (out.getX() >> 4) || (mouth.getZ() >> 4) != (out.getZ() >> 4) ? 1 : 0;
-							long now = SelfCreated3KitTests.fillHash(level, world, shape);
-							long before = PyramidShape.slotAsBefore(() -> SelfCreated3KitTests.fillHash(level, world, shape));
+							Overlay.Base base = bases.computeIfAbsent(SelfCreated3KitTests.baseKey(world, shape), k -> SelfCreated3KitTests.base(world, shape));
+							long now = SelfCreated3KitTests.fillHash(level, world, shape, base);
+							long before = PyramidShape.slotAsBefore(() -> SelfCreated3KitTests.fillHash(level, world, shape, base));
 							if (now != before) {
 								wrong.add("v" + version + " at " + sited.start().origin().toShortString() + " fills to " + now + ", before " + before);
 							}
@@ -1219,8 +1217,7 @@ public class SelfCreated3PyramidTests {
 							}
 							// The chunks the slot runs through (with the mouth's): none asks for a height outside it for the slot.
 							BoundingBox box = shape.box();
-							Overlay.Base base = com.forzacode.a1016_02.world.sc2.kit.NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, box.minY() - 8),
-									Math.min(world.maxY(), box.maxY() + 8));
+							// The same window as the fills' above (8 under and over the box, within the world): their base.
 							BoundingBox span = BoundingBox.fromCorners(shape.local(-1, -1, shape.halfWidth() - 1), shape.local(2, -1, shape.halfWidth() + shape.slotLength() + 1));
 							for (int cx = span.minX() >> 4; cx <= span.maxX() >> 4; cx++) {
 								for (int cz = span.minZ() >> 4; cz <= span.maxZ() >> 4; cz++) {
