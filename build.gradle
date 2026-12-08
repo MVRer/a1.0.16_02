@@ -535,29 +535,49 @@ publishing {
 }
 
 // ./gradlew updateGameTestWeights: after a full game test run, rewrite gradle/gametest-weights.properties (seconds per
-// registered class, summed from build/gametest-report*.xml), which balances the shards.
+// registered class), which balances the shards. It sums the server thread's CPU time per test from build/gametest-cpu*.csv
+// (the game test mod's GameTestCpuMixin; a test's own cost, not its batch's), else the wall time of build/gametest-report*.xml
+// (each test reads its whole batch's time there).
 tasks.register("updateGameTestWeights") {
 	group = "a1016"
-	description = "Rewrites gradle/gametest-weights.properties from the last full game test run's reports."
+	description = "Rewrites gradle/gametest-weights.properties from the last full game test run's CPU csv files (else its reports)."
 	def reports = fileTree(layout.buildDirectory) { include "gametest-report*.xml" }
+	def cpuFiles = fileTree(layout.buildDirectory) { include "gametest-cpu*.csv" }
 	def modJson = file("src/gametest/resources/fabric.mod.json")
 	def out = file("gradle/gametest-weights.properties")
 	doLast {
 		def classes = new groovy.json.JsonSlurper().parse(modJson).entrypoints."fabric-gametest"
 				.collect { String fq -> fq.substring(fq.lastIndexOf('.') + 1) }
 		def prefix = classes.collectEntries { [(it): "a1016_02_gametest:" + it.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_"] }
+		// The longest matching prefix: a class whose name starts another's doesn't take that one's tests.
+		def classOf = { String id -> classes.findAll { id.startsWith(prefix[it]) }.max { prefix[it].length() } }
 		def seconds = classes.collectEntries { [(it): 0.0d] }
-		reports.files.each { report ->
-			(report.text =~ /<testcase[^>]*name="([^"]+)"[^>]*time="([\d.]+)"/).each { all, id, time ->
-				def cls = classes.find { id.startsWith(prefix[it]) }
-				if (cls != null) {
-					seconds[cls] += time as double
+		def source
+		if (!cpuFiles.files.isEmpty()) {
+			source = "server-thread CPU seconds from " + cpuFiles.files*.name.sort().join(", ")
+			cpuFiles.files.each { csv ->
+				csv.readLines().drop(1).findAll { !it.isBlank() && !it.startsWith("#") }.each { line ->
+					def cols = line.split(",")
+					def cls = classOf(cols[0])
+					if (cls != null) {
+						seconds[cls] += (cols[1] as double) / 1000.0d
+					}
+				}
+			}
+		} else {
+			source = "batch wall seconds from " + reports.files*.name.sort().join(", ")
+			reports.files.each { report ->
+				(report.text =~ /<testcase[^>]*name="([^"]+)"[^>]*time="([\d.]+)"/).each { all, id, time ->
+					def cls = classOf(id)
+					if (cls != null) {
+						seconds[cls] += time as double
+					}
 				}
 			}
 		}
-		out.text = "# Seconds each registered game test class takes in a full run: how build.gradle balances the shards.\n" +
-				"# Rewritten by ./gradlew updateGameTestWeights after a full run.\n" +
-				seconds.sort { -it.value }.collect { k, v -> String.format(Locale.ROOT, "%s=%.1f", k, Math.max(v, 0.1d)) }.join("\n") + "\n"
-		logger.lifecycle("wrote ${out} (${seconds.size()} classes, ${String.format(Locale.ROOT, '%.0f', seconds.values().sum())} s)")
+		out.text = "# Seconds each registered game test class costs in a full run: how build.gradle balances the shards.\n" +
+				"# Rewritten by ./gradlew updateGameTestWeights after a full run (${source}).\n" +
+				seconds.sort { -it.value }.collect { k, v -> String.format(Locale.ROOT, "%s=%.3f", k, Math.max(v, 0.001d)) }.join("\n") + "\n"
+		logger.lifecycle("wrote ${out} (${seconds.size()} classes, ${String.format(Locale.ROOT, '%.0f', seconds.values().sum())} s; ${source})")
 	}
 }
