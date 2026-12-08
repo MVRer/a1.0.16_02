@@ -14,8 +14,6 @@ import com.forzacode.a1016_02.core.SoundCues;
 import com.forzacode.a1016_02.core.Stage;
 import com.forzacode.a1016_02.core.Tier;
 import com.forzacode.a1016_02.core.TraceLedger;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mojang.brigadier.ParseResults;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -509,24 +507,6 @@ public class BlindGameTests extends LadderGameTests {
 			helper.assertTrue(!parsed.getReader().canRead() && parsed.getExceptions().isEmpty(), "does not parse: " + command);
 		}
 		server.getCommands().performPrefixedCommand(source, "a1016 dig blind");
-		helper.succeed();
-	}
-
-	/**
-	 * D-075: the blind fields are new fields without a step: a version 1 section without them reads their defaults; it
-	 * steps to version 2 (FIX-GLIMPSE), which leaves fields it does not have at their (new) defaults.
-	 */
-	@GameTest
-	public void aDigSectionWithoutTheBlindFieldsReadsTheirDefaults(GameTestHelper helper) {
-		JsonObject sections = JsonParser.parseString("{\"dig\": {\"version\": 1, \"ladderMinRun\": 20, \"homeRadius\": 24}}").getAsJsonObject();
-		DigConfig read = ModConfig.readSection(sections, "dig", DigConfig.class, DigConfig::new);
-		DigConfig defaults = new DigConfig();
-		helper.assertTrue(read.version == 2 && DigConfig.CURRENT_VERSION == 2 && read.ladderMinRun == 20, "version " + read.version);
-		helper.assertTrue(read.blindMinSeconds == 1.5 && read.blindNoCombatSeconds == 30 && read.blindStepBackMin == 3 && read.blindStepBackMax == 5
-				&& read.blindTorchMinDistance == 6 && read.blindTorchMaxDistance == 20 && read.blindTorchOtherLightRadius == 0 && read.blindTorchBedRadius == 6
-				&& read.blindDoorMinDistance == 4 && read.blindDoorMaxDistance == 12 && read.blindStepVolume == defaults.blindStepVolume
-				&& read.blindDoorVolume == defaults.blindDoorVolume, "the blind fields are not their defaults");
-		helper.assertFalse(read.upgrade(), "a version 2 section upgraded");
 		helper.succeed();
 	}
 

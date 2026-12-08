@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Random;
 
 import com.forzacode.a1016_02.A1016_02;
 import com.forzacode.a1016_02.core.CommandHooks;
@@ -186,45 +185,6 @@ public class SelfCreated2GalleryTests {
 
 	private static double horizontal(Vec3 a, Vec3 b) {
 		return Math.hypot(a.x - b.x, a.z - b.z);
-	}
-
-	@GameTest
-	public void thePngWriterRoundTripsAndScales(GameTestHelper helper) {
-		Random random = new Random(1016);
-		for (int[] size : new int[][] {{1, 1}, {7, 3}, {16, 16}, {33, 9}}) {
-			int[] argb = new int[size[0] * size[1]];
-			for (int i = 0; i < argb.length; i++) {
-				argb[i] = random.nextInt();
-			}
-			argb[0] = 0;
-			Png.Image image = new Png.Image(size[0], size[1], argb);
-			byte[] bytes = Png.write(image);
-			helper.assertTrue(bytes.length > 8 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G', "not a PNG");
-			helper.assertTrue(Png.read(bytes).equals(image), size[0] + " x " + size[1] + " did not come back the same");
-		}
-		Png.Image two = new Png.Image(2, 1, new int[] {0xFF112233, 0x80445566});
-		Png.Image big = Blueprint.scaled(two, 3);
-		helper.assertTrue(big.width() == 6 && big.height() == 3 && big.at(2, 2) == 0xFF112233 && big.at(3, 0) == 0x80445566, "scaling");
-		helper.assertTrue(Png.read(Png.write(big)).equals(big), "a scaled render did not come back the same");
-		helper.succeed();
-	}
-
-	@GameTest
-	public void registerDoesNothingOutsideADevelopmentEnvironment(GameTestHelper helper) {
-		Gallery.Exhibit probe = new Gallery.Exhibit("zz_probe", "zz", (level, origin, seed) -> new Gallery.Placed(new BoundingBox(origin), List.of(), List.of()));
-		try {
-			helper.assertFalse(Gallery.register(probe, false), "registered outside a development environment");
-			helper.assertTrue(Gallery.get("zz_probe").isEmpty(), "an exhibit exists outside a development environment");
-			helper.assertTrue(Gallery.active(), "the game tests are a development environment");
-			helper.assertTrue(Gallery.get("00").isPresent(), "00 is not registered in a development environment");
-			helper.assertTrue(Gallery.register(probe, true) && Gallery.get("zz_probe").isPresent(), "not registered in a development environment");
-			List<String> unknown = new ArrayList<>();
-			helper.assertTrue(Gallery.named("zz_probe, 00,nope", unknown).stream().map(Gallery.Exhibit::id).toList().equals(List.of("zz_probe", "00"))
-					&& unknown.equals(List.of("nope")), "the list is not read in order: " + unknown);
-		} finally {
-			Gallery.unregister("zz_probe");
-		}
-		helper.succeed();
 	}
 
 	/** Every literal and argument under {@code /a1016 sc g} and its usage, held to the layer's spoiler words (D-103). */

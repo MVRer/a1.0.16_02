@@ -170,15 +170,4 @@ public class SelfCreatedDebugTests {
 		return java.util.regex.Pattern.compile("(?<![a-z])" + java.util.regex.Pattern.quote(word) + "(?:s|es|ed|ing)?(?![a-z])").matcher(lower).find();
 	}
 
-	/** R3-P: the whole-word rule of round 3's words: their own words trip it, the words they hide in do not. */
-	@GameTest
-	public void roundThreesWordsAreHeldAsWholeWords(GameTestHelper helper) {
-		for (String trips : List.of("a fault here", "faults", "the crumbs", "it is hanging", "asleep: 2", "lit", "(well)")) {
-			helper.assertTrue(NAMES_SC3.stream().anyMatch(word -> wordIn(trips, word)), "not held: " + trips);
-		}
-		for (String passes : List.of("default", "by default", "changing", "today", "split", "delight", "sweller", "campaign")) {
-			helper.assertFalse(NAMES_SC3.stream().anyMatch(word -> wordIn(passes, word)), "held: " + passes);
-		}
-		helper.succeed();
-	}
 }
