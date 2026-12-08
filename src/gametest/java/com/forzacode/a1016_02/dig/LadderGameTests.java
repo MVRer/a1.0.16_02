@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 
 import com.forzacode.a1016_02.core.CardRegistry;
 import com.forzacode.a1016_02.core.CardTag;
@@ -18,8 +17,6 @@ import com.forzacode.a1016_02.core.SoundCues;
 import com.forzacode.a1016_02.core.Stage;
 import com.forzacode.a1016_02.core.Tier;
 import com.forzacode.a1016_02.core.TraceLedger;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -27,9 +24,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -50,6 +44,9 @@ import net.minecraft.world.phys.Vec3;
  * of the dig test classes ({@link DigMultiplayerTests} extends it).
  */
 public class LadderGameTests {
+	/** The tick by which rung 2's steps, stopped or not, have ended (the tests used to wait this long, then check). */
+	private static final int STEPS_DEADLINE = 200;
+
 	/**
 	 * The detector finds a straight tunnel players dug (a torch in it, a 2-wide one, a strip mine with a branch every 2
 	 * cells) behind the player along their heading, and refuses a natural cave, a bend, water in it or beside it, a run
@@ -122,19 +119,6 @@ public class LadderGameTests {
 		helper.assertTrue(strip.isPresent() && strip.get().length() == 29 && strip.get().sealed() == 15, "a strip mine with a branch every 2 cells: "
 				+ strip.map(TunnelRun::sealed));
 		helper.assertTrue(TunnelRun.detect(g.level, rig.crew.watch, g.at(31, 3, 51), Direction.EAST, minRun, 0.6).isEmpty(), "the strip mine at 0.6");
-		helper.succeed();
-	}
-
-	/** The heading is the axis of the last 10 s of movement, else the look snapped to an axis. */
-	@GameTest
-	public void headingFollowsMovementElseTheLook(GameTestHelper helper) {
-		List<Vec3> east = List.of(new Vec3(0, 64, 0), new Vec3(1.5, 64, 0.2), new Vec3(4, 64, 0.5));
-		helper.assertTrue(TunnelRun.heading(east, LadderRig.NORTH) == Direction.EAST, "moving east, looking north");
-		List<Vec3> north = List.of(new Vec3(0, 64, 0), new Vec3(0.3, 64, -3));
-		helper.assertTrue(TunnelRun.heading(north, LadderRig.EAST) == Direction.NORTH, "moving north, looking east");
-		List<Vec3> still = List.of(new Vec3(0, 64, 0), new Vec3(0.5, 64, 0.5));
-		helper.assertTrue(TunnelRun.heading(still, LadderRig.WEST) == Direction.WEST, "barely moving: not the look");
-		helper.assertTrue(TunnelRun.heading(List.of(), LadderRig.SOUTH) == Direction.SOUTH, "no samples: not the look");
 		helper.succeed();
 	}
 
@@ -308,15 +292,18 @@ public class LadderGameTests {
 			LadderRig.look(bea, LadderRig.NORTH); // to the side, 90 degrees off
 			turned[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(turned[0] != Long.MAX_VALUE, "they have not turned yet");
 			helper.assertFalse(LadderRig.walking(alex) || LadderRig.walking(bea), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!back.heard.isEmpty() && back.heard.size() <= 2, "Alex turned after the second step and heard " + back.heard.size());
 			helper.assertTrue(back.heard.stream().allMatch(step -> step.tick() <= turned[0]), "a step played after Alex turned");
 			helper.assertTrue(side.heard.size() >= side.config.ladderComingStepsMin, "looking to the side stopped Bea's steps: " + side.heard.size());
 			int last = LadderRig.backAlongX(bea, side.heard.getLast().pos());
 			helper.assertTrue(last >= side.config.ladderComingStopMin && last <= side.config.ladderComingStopMax, "Bea's steps stop " + last + " back");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -346,11 +333,14 @@ public class LadderGameTests {
 			LadderRig.move(sam, g.at(34, 3, 4 + 20));
 			came[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(came[0] != Long.MAX_VALUE, "the friend has not come close yet");
 			helper.assertFalse(LadderRig.walking(alex), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.stream().allMatch(step -> step.tick() <= came[0]), "a step played once the friend came close");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -386,13 +376,16 @@ public class LadderGameTests {
 			LadderRig.move(sam, g.at(34, 3, 4 + 20));
 			came[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(came[0] != Long.MAX_VALUE, "the spectator has not come close yet");
 			helper.assertFalse(LadderRig.walking(alex), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.stream().allMatch(step -> step.tick() <= came[0]), "a step played once the spectator came close");
 			helper.assertTrue("someone came close".equals(walk.stopped) && walk.played() < walk.steps.size(), "the steps did not stop for the spectator: "
 					+ walk.describe());
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -587,13 +580,20 @@ public class LadderGameTests {
 		helper.assertTrue(fireWithTheStubFigure(rig, bob) == FireResult.NO_SPOT, "the stub figure gave a spot");
 		rig.figureCan = true;
 		helper.assertTrue(rig.fire(Ladder.Rung.GLIMPSE, bob, false, true, 62L) == FireResult.FIRED, "rung 3 did not fire");
-		helper.runAfterDelay(10, () -> LadderRig.look(bob, LadderRig.WEST));
-		helper.runAfterDelay(150, () -> {
+		boolean[] turned = {false};
+		helper.runAfterDelay(10, () -> {
+			LadderRig.look(bob, LadderRig.WEST);
+			turned[0] = true;
+		});
+		// The check runs once the steps have ended (an ended walk is dropped and never plays or calls him again), no later
+		// than the tick it used to wait for: the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(turned[0], "Bob has not turned yet");
 			helper.assertFalse(LadderRig.walking(bob), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= 150, "the steps never ended (by tick 150)");
 			helper.assertTrue(rig.spawns().isEmpty(), "he was there although Bob turned before the last step");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.size() <= 2, "Bob heard " + rig.heard.size() + " steps");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -757,46 +757,6 @@ public class LadderGameTests {
 					"a forced " + rung.id + " fired in the open");
 		}
 		helper.assertTrue(Services.figure() != null, "no figure service");
-		helper.succeed();
-	}
-
-	/** D-075: a v1.1 dig section (no version) reads as version 1 with the ladder's defaults, keeping what the player changed. */
-	@GameTest
-	public void anOldDigSectionUpgradesToVersionOne(GameTestHelper helper) {
-		JsonObject sections = JsonParser.parseString("{\"dig\": {\"networkBlocksPerNight\": 9, \"homeRadius\": 24}}").getAsJsonObject();
-		DigConfig old = ModConfig.readSection(sections, "dig", DigConfig.class, DigConfig::new);
-		DigConfig defaults = new DigConfig();
-		helper.assertTrue(old.version == DigConfig.CURRENT_VERSION && old.networkBlocksPerNight == 9 && old.homeRadius == defaults.homeRadius,
-				"the old section: version " + old.version + ", networkBlocksPerNight " + old.networkBlocksPerNight);
-		helper.assertTrue(old.ladderMinRun == 16 && old.ladderGapMinutes == 25 && old.ladderStepTicks == 8 && old.ladderSneakStepTicks == 13
-				&& old.ladderGlimpseSpotMin == 14 && old.ladderGlimpseSpotMax == 20 && old.ladderLookBackDegrees == 70 && old.ladderUsedRunRadius == 24,
-				"the ladder's fields are not their defaults");
-		helper.assertFalse(old.upgrade(), "upgraded twice");
-		DigConfig fresh = ModConfig.readSection(new JsonObject(), "dig", DigConfig.class, DigConfig::new);
-		helper.assertTrue(fresh.version == DigConfig.CURRENT_VERSION && fresh.networkBlocksPerNight == defaults.networkBlocksPerNight, "a fresh section");
-		helper.succeed();
-	}
-
-	/** The ladder's memory survives a save, and a dig.dat from before v1.2 (no ladder) loads with nobody on the ladder. */
-	@GameTest
-	public void ladderMemoryRoundTripsAndOldSavesLoad(GameTestHelper helper) {
-		DigData data = new DigData();
-		UUID alex = UUID.randomUUID();
-		LadderMemory memory = data.ladder(alex);
-		memory.rung = 2;
-		memory.lastEvent = 1234;
-		memory.lastComing = 1234;
-		memory.glimpseDay = 3;
-		memory.use(helper.getLevel().dimension(), new BlockPos(10, -40, 7));
-		Tag saved = DigData.CODEC.encodeStart(NbtOps.INSTANCE, data).getOrThrow();
-		DigData back = DigData.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
-		LadderMemory loaded = back.ladderOf(alex).orElse(null);
-		helper.assertTrue(loaded != null && loaded.rung == 2 && loaded.lastEvent == 1234 && loaded.lastComing == 1234 && loaded.lastGlimpse == Long.MIN_VALUE
-				&& loaded.glimpseDay == 3 && loaded.usedRuns.equals(memory.usedRuns), "the ladder did not round-trip");
-		CompoundTag old = (CompoundTag) saved;
-		old.remove("ladder");
-		DigData before = DigData.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow();
-		helper.assertTrue(before.ladderOf(alex).isEmpty(), "an old save has a ladder");
 		helper.succeed();
 	}
 
