@@ -15,6 +15,7 @@ import com.forzacode.a1016_02.world.sc2.s20.Sc20Config;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -22,13 +23,21 @@ import java.util.function.IntBinaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import static com.forzacode.a1016_02.world.SelfCreated2LineTests.*;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Unit tests moved down from {@link SelfCreated2LineTests} (no world needed). */
 class SelfCreated2LineTestsUnit {
+	/** Every test here reaches the registries (blocks); the class run alone must not depend on another class booting first. */
+	@BeforeAll
+	static void boot() {
+		Mc.boot();
+	}
+
 	/**
 	 * One segment per half-axis, on the axis, from {@code b} plus up to {@code c} out, {@code d} to {@code e} long, the same
 	 * for the same seed and salt and not for another salt; laid out on the chunk grid: ribs on every multiple of 16 (heavy
@@ -286,4 +295,32 @@ class SelfCreated2LineTestsUnit {
 		assertTrue(Snapshot.refusal(snapshot(true, Stage.ALONE, new Sc19Config(), config), S20.KIND, chunk) == null, "refused in Alone (D-108)");
 		assertTrue(Snapshot.refusal(snapshot(false, Stage.TRACES, new Sc19Config(), config), S20.KIND, chunk) != null, "switched off");
 		assertTrue(Snapshot.refusal(snapshot, S20.KIND, chunk) == null, "refused far out at Traces");
-	}}
+	}
+	/**
+	 * FIX-R3-E over the real noise, moved down from {@link SelfCreated2LineTests#theLineKeepsClearOfEveryPlaceOverTheRealNoise}
+	 * (which now reads one world live and holds it to the fixture): on every recorded world (SC2-H's seed, seed 1 and one
+	 * more; the places worldgen decides in a band round each planned segment), no place reaches farther than
+	 * {@code PLACE_REACH} from its start's chunk, and every segment as the live world lays it out keeps the clearance of
+	 * every place and is the plan's own where none comes near the plan ({@link SelfCreated2LineTests#checkLine}). The fixture
+	 * must hold every world, the four arms of each, and segments that met a place both ways (ending short, beginning past).
+	 */
+	@Test
+	void theLineKeepsClearOfEveryPlaceOverTheRecordedNoise() {
+		Map<Long, List<SelfCreated3FindTests.Place>> recorded = recordedPlaces();
+		assertTrue(recorded.keySet().equals(new HashSet<>(lineWorldSeeds(3))), "the fixture's worlds: " + recorded.keySet());
+		LevelHeightAccessor height = LevelHeightAccessor.create(-64, 384);
+		Sc19Config c = new Sc19Config();
+		long[] tally = new long[10];
+		List<String> wrong = new ArrayList<>();
+		for (long seed : lineWorldSeeds(3)) {
+			List<SelfCreated3FindTests.Place> places = recorded.get(seed);
+			assertTrue(!places.isEmpty(), "no place recorded for " + seed);
+			checkLine(seed, places, c, height.getMinY(), height.getMaxY(), tally, wrong, line -> {
+			});
+		}
+		assertTrue(wrong.isEmpty(), wrong.size() + " wrong: " + wrong.subList(0, Math.min(6, wrong.size())));
+		assertTrue(tally[0] == 12, tally[0] + " segments, not four a world");
+		assertTrue(tally[5] == recorded.values().stream().mapToInt(List::size).sum(), "places counted " + tally[5]);
+		assertTrue(tally[2] > 0 && tally[3] > 0, "the recorded worlds no longer test both ways: " + tally[2] + " end short, " + tally[3] + " begin past");
+	}
+}

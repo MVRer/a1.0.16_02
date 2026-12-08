@@ -612,27 +612,136 @@ public class SelfCreated2LineTests {
 		};
 	}
 
+	/** The real-noise test's recorded places (see {@link #theLineKeepsClearOfEveryPlaceOverTheRealNoise}), on the classpath of both layers. */
+	static final String PLACES_FIXTURE = "/a1016_02_fixtures/sc3line-places.txt";
+	/** The worlds the survey reads, and the fixture records: SC2-H's seed, seed 1, then seeds drawn from a fixed seed. */
+	static List<Long> lineWorldSeeds(int worlds) {
+		java.util.Random seeds = new java.util.Random(0x19C1EAL);
+		List<Long> out = new ArrayList<>();
+		for (int w = 0; w < worlds; w++) {
+			out.add(w == 0 ? SelfCreated2HeightsTests.REAL_SEED : w == 1 ? 1L : seeds.nextLong());
+		}
+		return out;
+	}
+
+	/** One place as a fixture line: the world's seed, the kind, its start chunk, its sign point, its box. */
+	static String placeLine(long seed, SelfCreated3FindTests.Place p) {
+		BoundingBox b = p.box();
+		return seed + " " + p.kind() + " " + p.chunk().x() + " " + p.chunk().z() + " " + p.x() + " " + p.z() + " " + b.minX() + " " + b.minY() + " " + b.minZ() + " "
+				+ b.maxX() + " " + b.maxY() + " " + b.maxZ();
+	}
+
+	/** A world's places as fixture lines, sorted (the places come out of a parallel stream in any order). */
+	static List<String> placeLines(long seed, List<SelfCreated3FindTests.Place> places) {
+		List<String> out = new ArrayList<>();
+		for (SelfCreated3FindTests.Place p : places) {
+			out.add(placeLine(seed, p));
+		}
+		Collections.sort(out);
+		return out;
+	}
+
+	/** The fixture's places by world, in the fixture's (sorted) order. */
+	static Map<Long, List<SelfCreated3FindTests.Place>> recordedPlaces() {
+		Map<Long, List<SelfCreated3FindTests.Place>> out = new java.util.LinkedHashMap<>();
+		try (java.io.InputStream in = SelfCreated2LineTests.class.getResourceAsStream(PLACES_FIXTURE)) {
+			if (in == null) {
+				throw new IllegalStateException("no " + PLACES_FIXTURE + " on the classpath");
+			}
+			for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+				line = line.strip();
+				if (line.isEmpty() || line.startsWith("#")) {
+					continue;
+				}
+				String[] f = line.split(" ");
+				int[] n = new int[10];
+				for (int i = 0; i < 10; i++) {
+					n[i] = Integer.parseInt(f[i + 2]);
+				}
+				out.computeIfAbsent(Long.parseLong(f[0]), k -> new ArrayList<>()).add(new SelfCreated3FindTests.Place(f[1], n[2], n[3],
+						new BoundingBox(n[4], n[5], n[6], n[7], n[8], n[9]), new ChunkPos(n[0], n[1])));
+			}
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+		return out;
+	}
+
 	/**
-	 * FIX-R3-E over the real noise ({@code -Da1016_02.sc3line=N} worlds, 3 by default: SC2-H's seed, seed 1 and one more):
-	 * every place worldgen decides (round 3's numbers, the spacing rule) whose start lies in a band {@code PLACE_REACH} +
-	 * the clearance + 256 round each half-axis's planned segment (wide, so the spacing rule sees the places' neighbours);
-	 * the segment as the live world lays it out (asked as {@code Decided.within} asks: by start chunk within
-	 * {@code PLACE_REACH} and the clearance of its
-	 * footprint) comes within the clearance of none of them, is the plan's own where none comes near the plan, and no
-	 * place's box reaches farther than {@code PLACE_REACH} from its start's chunk. Prints how many segments each way.
+	 * FIX-R3-E's checks of one world: no place's box reaches farther than {@code PLACE_REACH} from its start's chunk; each
+	 * planned segment (the default overworld's height, {@code minY} to {@code maxY}) as the live world lays it out comes
+	 * within the clearance of none of {@code places} and is the plan's own where none comes near the plan. Adds to
+	 * {@code tally} (segments, met a place as planned, kept their near end, begun past a place, none left; places; the
+	 * farthest reach) and {@code wrong}; {@code log} gets a line per segment that met a place.
+	 */
+	static void checkLine(long seed, List<SelfCreated3FindTests.Place> places, Sc19Config c, int minY, int maxY, long[] tally, List<String> wrong,
+			java.util.function.Consumer<String> log) {
+		List<LinePlan.Segment> planned = LinePlan.of(seed, 7L, c, minY, maxY);
+		tally[5] += places.size();
+		List<BoundingBox> boxes = new ArrayList<>();
+		for (SelfCreated3FindTests.Place p : places) {
+			boxes.add(p.box());
+			ChunkPos k = p.chunk();
+			int reach = Math.max(Math.max(k.getMinBlockX() - p.box().minX(), p.box().maxX() - k.getMaxBlockX()),
+					Math.max(k.getMinBlockZ() - p.box().minZ(), p.box().maxZ() - k.getMaxBlockZ()));
+			tally[6] = Math.max(tally[6], reach);
+			if (reach > LinePlan.PLACE_REACH) {
+				wrong.add(seed + ": " + p.kind() + " at " + k + " reaches " + reach + " from its chunk");
+			}
+		}
+		LinePlan.Places of = placesOf(places);
+		for (LinePlan.Segment s : planned) {
+			tally[0]++;
+			LinePlan.Segment clear = LinePlan.clear(s, of, c);
+			boolean met = boxes.stream().anyMatch(b -> meets(LinePlan.footprint(s), b));
+			if (met) {
+				tally[1]++;
+				String near = boxes.stream().filter(b -> meets(LinePlan.footprint(s), b)).map(BoundingBox::toString).findFirst().orElse("");
+				log.accept("sc3line " + seed + " " + s.arm() + " " + s.t0() + ".." + s.t1() + " met a place (" + near + "): now "
+						+ (clear == null ? "none" : clear.t0() + ".." + clear.t1()));
+			} else if (clear != s) {
+				wrong.add(seed + " " + s.arm() + ": moved with no place near it");
+			}
+			if (clear == null) {
+				tally[4]++;
+				continue;
+			}
+			if (met && clear.near() == s.near()) {
+				tally[2]++;
+			} else if (met) {
+				tally[3]++;
+			}
+			String why = unclear(s, clear, boxes);
+			if (why != null) {
+				wrong.add(seed + " " + s.arm() + ": " + why);
+			}
+		}
+	}
+
+	/**
+	 * FIX-R3-E over the real noise: every place worldgen decides (round 3's numbers, the spacing rule) whose start lies in
+	 * a band {@code PLACE_REACH} + the clearance + 256 round each half-axis's planned segment (wide, so the spacing rule sees
+	 * the places' neighbours), and {@link #checkLine} on them. Prints how many segments each way.
+	 *
+	 * <p>By default the three worlds ({@link #lineWorldSeeds}: SC2-H's seed, seed 1 and one more) are read live: their places
+	 * must equal the fixture's ({@link #PLACES_FIXTURE}), so the fixture cannot drift from worldgen, and the checks run on them;
+	 * {@code SelfCreated2LineTestsUnit} runs the same checks on every recorded world. With {@code -Da1016_02.sc3line=N}
+	 * ({@code -Pask=sc3line=N}; N 3 by default: SC2-H's seed, seed 1 and one more) N worlds are read live and checked, and
+	 * their places written to {@code sc3line-places.txt} in the run directory ({@code build/run/gameTest-last/} after a
+	 * pass): to regenerate the fixture, {@code ./gradlew runGameTest -Ptests=SelfCreated2LineTests.theLineKeepsClearOfEveryPlaceOverTheRealNoise
+	 * -Pask=sc3line=3}, then copy that file over {@code src/gametest/resources/a1016_02_fixtures/sc3line-places.txt}.
 	 */
 	@GameTest(maxTicks = 4000)
 	public void theLineKeepsClearOfEveryPlaceOverTheRealNoise(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int worlds = Integer.getInteger("a1016_02.sc3line", 3);
+		String asked = System.getProperty("a1016_02.sc3line", "");
+		boolean survey = !asked.isEmpty() && !asked.equals("false");
+		List<Long> worldSeeds = lineWorldSeeds(survey ? Integer.getInteger("a1016_02.sc3line", 3) : 3);
+		Map<Long, List<SelfCreated3FindTests.Place>> recorded = survey ? Map.of() : recordedPlaces();
+		List<String> fixture = new ArrayList<>();
 		Map<String, Holder<Structure>> structures = Sc2RealNoise.structures(level);
 		SelfCreated3FindTests.Era era = SelfCreated3FindTests.after(level, structures);
 		Sc19Config c = new Sc19Config();
-		java.util.Random seeds = new java.util.Random(0x19C1EAL);
-		List<Long> worldSeeds = new ArrayList<>();
-		for (int w = 0; w < worlds; w++) {
-			worldSeeds.add(w == 0 ? SelfCreated2HeightsTests.REAL_SEED : w == 1 ? 1L : seeds.nextLong());
-		}
 		int band = LinePlan.CLEARANCE + LinePlan.PLACE_REACH + LineShape.LIT_REACH + 256;
 		List<String> wrong = Collections.synchronizedList(new ArrayList<>());
 		// segments, met a place as planned, kept their near end, begun past a place, none left; places; the farthest reach;
@@ -672,46 +781,40 @@ public class SelfCreated2LineTests {
 						tally[9]++;
 					}
 				}
-				tally[5] += places.size();
-				List<BoundingBox> boxes = new ArrayList<>();
-				for (SelfCreated3FindTests.Place p : places) {
-					boxes.add(p.box());
-					ChunkPos k = p.chunk();
-					int reach = Math.max(Math.max(k.getMinBlockX() - p.box().minX(), p.box().maxX() - k.getMaxBlockX()),
-							Math.max(k.getMinBlockZ() - p.box().minZ(), p.box().maxZ() - k.getMaxBlockZ()));
-					tally[6] = Math.max(tally[6], reach);
-					if (reach > LinePlan.PLACE_REACH) {
-						wrong.add(seed + ": " + p.kind() + " at " + k + " reaches " + reach + " from its chunk");
+				List<String> lines = placeLines(seed, places);
+				if (survey) {
+					fixture.addAll(lines);
+				} else {
+					List<String> want = placeLines(seed, recorded.getOrDefault(seed, List.of()));
+					List<String> missing = new ArrayList<>(want);
+					missing.removeAll(lines);
+					List<String> extra = new ArrayList<>(lines);
+					extra.removeAll(want);
+					if (!missing.isEmpty() || !extra.isEmpty()) {
+						wrong.add("world " + seed + "'s places are not the fixture's (" + PLACES_FIXTURE + "; regenerate it with -Pask=sc3line=3): missing "
+								+ missing.subList(0, Math.min(4, missing.size())) + " of " + missing.size() + ", extra " + extra.subList(0, Math.min(4, extra.size()))
+								+ " of " + extra.size());
 					}
 				}
-				LinePlan.Places of = placesOf(places);
-				for (LinePlan.Segment s : planned) {
-					tally[0]++;
-					LinePlan.Segment clear = LinePlan.clear(s, of, c);
-					boolean met = boxes.stream().anyMatch(b -> meets(LinePlan.footprint(s), b));
-					if (met) {
-						tally[1]++;
-						String near = boxes.stream().filter(b -> meets(LinePlan.footprint(s), b)).map(BoundingBox::toString).findFirst().orElse("");
-						Sc2RealNoise.log("sc3line " + seed + " " + s.arm() + " " + s.t0() + ".." + s.t1() + " met a place (" + near + "): now "
-								+ (clear == null ? "none" : clear.t0() + ".." + clear.t1()));
-					} else if (clear != s) {
-						wrong.add(seed + " " + s.arm() + ": moved with no place near it");
-					}
-					if (clear == null) {
-						tally[4]++;
-						continue;
-					}
-					if (met && clear.near() == s.near()) {
-						tally[2]++;
-					} else if (met) {
-						tally[3]++;
-					}
-					String why = unclear(s, clear, boxes);
-					if (why != null) {
-						wrong.add(seed + " " + s.arm() + ": " + why);
-					}
-				}
+				checkLine(seed, places, c, world.minY(), world.maxY(), tally, wrong, Sc2RealNoise::log);
 				throw helper.assertionException("worlds: " + next[0] + " of " + worldSeeds.size());
+			}
+			if (survey && next[0] == worldSeeds.size()) {
+				next[0]++;
+				List<String> out = new ArrayList<>();
+				out.add("# FIX-R3-E's places over the real noise (SelfCreated2LineTests.theLineKeepsClearOfEveryPlaceOverTheRealNoise, -Pask=sc3line="
+						+ worldSeeds.size() + ").");
+				out.add("# Regenerate: ./gradlew runGameTest -Ptests=SelfCreated2LineTests.theLineKeepsClearOfEveryPlaceOverTheRealNoise -Pask=sc3line=3,");
+				out.add("# then copy build/run/gameTest-last/sc3line-places.txt over src/gametest/resources" + PLACES_FIXTURE + ".");
+				out.add("# seed kind chunkX chunkZ signX signZ minX minY minZ maxX maxY maxZ");
+				out.addAll(fixture);
+				try {
+					java.nio.file.Path file = java.nio.file.Path.of("sc3line-places.txt").toAbsolutePath();
+					java.nio.file.Files.write(file, out);
+					Sc2RealNoise.log("sc3line: the places written to " + file);
+				} catch (java.io.IOException e) {
+					throw new java.io.UncheckedIOException(e);
+				}
 			}
 			Sc2RealNoise.log(String.format(Locale.ROOT, "sc3line: %d worlds, %d segments, %d met a place as planned: %d end short of it, %d begin past it, %d none; "
 					+ "%d places in the bands, the farthest box %d from its start's chunk; the live line sites %.1f candidates a world, %.1f ms a siting on average",
