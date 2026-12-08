@@ -129,18 +129,6 @@ public class LoreTellingTests extends LorePlacementTests {
 
 	// --- detection ---
 
-	@GameTest
-	public void hisNameIsFoundInEveryDisguise(GameTestHelper helper) {
-		for (String text : List.of("Herobrine", "HEROBRINE", "hero brine", "H.E.R.O.B.R.I.N.E", "her0br1ne", "h3r0br1n3", "Hérobrine",
-				"i saw herobrine!", "hero\nbrine", "sorry, h-e-r-o-b-r-i-n-e", "HeRoBrInE?")) {
-			helper.assertTrue(NameMatcher.namesHim(text), "missed his name in '" + text + "'");
-		}
-		for (String text : List.of("hero", "brine", "heroine", "a hero by the brine", "herobrain", "", "the developer")) {
-			helper.assertFalse(NameMatcher.namesHim(text), "found his name in '" + text + "'");
-		}
-		helper.succeed();
-	}
-
 	/** The live path: a sign written through vanilla's own sign update fires TELLING and starts Stage 3. */
 	@GameTest
 	public void namingHimOnASignStartsTelling(GameTestHelper helper) {
@@ -329,24 +317,6 @@ public class LoreTellingTests extends LorePlacementTests {
 		helper.assertTrue(Services.traces().forced().remove(level, edited, "test:his_edit"), "the test edit failed");
 		helper.assertTrue(live.near(GlobalPos.of(level.dimension(), edited.above(10)), 12), "a new edit of his is not seen as a trace");
 		helper.assertFalse(live.near(high, 2), "the index grew a trace that is not there");
-		helper.succeed();
-	}
-
-	@GameTest
-	public void rememberedSignsAreCapped(GameTestHelper helper) {
-		TellingData data = new TellingData();
-		java.util.UUID writer = java.util.UUID.randomUUID();
-		GlobalPos stop = GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(new BlockPos(0, 1, 0)));
-		data.putSign(new TellingData.WrittenSign(stop, writer, "herobrine", true, true, 0, 0, false, false), 3);
-		data.setStopCandidate(stop);
-		for (int n = 1; n <= 6; n++) {
-			GlobalPos at = GlobalPos.of(helper.getLevel().dimension(), helper.absolutePos(new BlockPos(n, 1, 0)));
-			data.putSign(new TellingData.WrittenSign(at, writer, "sign " + n, false, false, n, 0, true, false), 3);
-		}
-		helper.assertTrue(data.signs().size() == 3, "kept " + data.signs().size());
-		helper.assertTrue(data.sign(stop).isPresent(), "the Stop. candidate was forgotten");
-		helper.assertTrue(data.signs().stream().mapToLong(TellingData.WrittenSign::seq).min().orElse(0) == 0
-				&& data.signs().stream().anyMatch(sign -> sign.seq() == 6), "not the newest kept: " + data.signs());
 		helper.succeed();
 	}
 

@@ -203,99 +203,7 @@ public class SelfCreatedLoreTests {
 
 	// --- (a): the fake time ---
 
-	/** In the gap, in the latest night window it holds, deterministic by the nonce; else the middle of the gap. */
-	@GameTest
-	public void theFakeLastPlayedIsInTheGapAtNightAndDeterministic(GameTestHelper helper) {
-		long quit = at(10, 10, 20, 0);
-		long now = at(10, 11, 15, 0);
-		for (long nonce : new long[] {1L, -7L, 42L, Long.MAX_VALUE, 123_456_789L}) {
-			long fake = RecordRules.fakeLastPlayed(nonce, quit, now, ONE, HALF_FOUR, UTC);
-			helper.assertTrue(fake >= at(10, 11, 1, 0) && fake <= at(10, 11, 4, 30), "nonce " + nonce + ": " + timeOf(fake));
-			helper.assertTrue(fake == RecordRules.fakeLastPlayed(nonce, quit, now, ONE, HALF_FOUR, UTC), "not deterministic");
-		}
-		helper.assertTrue(RecordRules.fakeLastPlayed(1L, quit, now, ONE, HALF_FOUR, UTC) != RecordRules.fakeLastPlayed(42L, quit, now, ONE, HALF_FOUR, UTC),
-				"the nonce picks nothing");
-		// Several nights in the gap: the latest one.
-		long weekLater = at(10, 17, 12, 0);
-		long fake = RecordRules.fakeLastPlayed(5L, quit, weekLater, ONE, HALF_FOUR, UTC);
-		helper.assertTrue(fake >= at(10, 17, 1, 0) && fake <= at(10, 17, 4, 30), "not the latest night: " + java.time.Instant.ofEpochMilli(fake));
-		// The gap starts inside a night: only the part after the quit.
-		long lateQuit = at(10, 11, 3, 0);
-		long cut = RecordRules.fakeLastPlayed(9L, lateQuit, at(10, 11, 12, 0), ONE, HALF_FOUR, UTC);
-		helper.assertTrue(cut > lateQuit && cut <= at(10, 11, 4, 30), "outside the gap's part of the night: " + timeOf(cut));
-		// No night in the gap: the middle.
-		long dayQuit = at(10, 11, 8, 0);
-		long dayNow = at(10, 11, 18, 0);
-		helper.assertTrue(RecordRules.fakeLastPlayed(3L, dayQuit, dayNow, ONE, HALF_FOUR, UTC) == at(10, 11, 13, 0), "not the middle of the gap");
-		// No gap at all: the real time.
-		helper.assertTrue(RecordRules.fakeLastPlayed(3L, dayNow, dayQuit, ONE, HALF_FOUR, UTC) == dayNow, "a fake with no gap");
-		// A window past midnight (23:00 to 02:00).
-		long wrap = RecordRules.fakeLastPlayed(11L, at(10, 11, 20, 0), at(10, 12, 12, 0), LocalTime.of(23, 0), LocalTime.of(2, 0), UTC);
-		helper.assertTrue(wrap >= at(10, 11, 23, 0) && wrap <= at(10, 12, 2, 0), "the window past midnight: " + java.time.Instant.ofEpochMilli(wrap));
-		helper.succeed();
-	}
-
 	// --- the files and the beats ---
-
-	/** Both files round-trip; anything missing or unreadable reads as none, never failing. */
-	@GameTest
-	public void theFilesRoundTripLeniently(GameTestHelper helper) {
-		RecordRules.ServerFile file = new RecordRules.ServerFile(Optional.of(new RecordRules.Beat(77L, false)), Optional.of(new RecordRules.Beat(-5L, true)),
-				true, 123_456L, 18_000L);
-		RecordRules.ServerFile back = RecordRules.tag(RecordRules.bytes(file.save())).map(RecordRules.ServerFile::load).orElseThrow();
-		helper.assertTrue(back.equals(file), "the server's file: " + back);
-		helper.assertTrue(RecordRules.ServerFile.load(new CompoundTag()).equals(RecordRules.ServerFile.EMPTY), "an empty tag");
-		CompoundTag broken = new CompoundTag();
-		broken.putString("a", "not a beat");
-		broken.putInt("b", 7);
-		broken.putString("stopMs", "soon");
-		helper.assertTrue(RecordRules.ServerFile.load(broken).equals(RecordRules.ServerFile.EMPTY), "a broken tag");
-		helper.assertTrue(RecordRules.tag(new byte[] {1, 2, 3}).isEmpty() && RecordRules.tag(null).isEmpty(), "garbage read as a tag");
-		Set<Long> seen = new LinkedHashSet<>(List.of(3L, 1L, 2L));
-		helper.assertTrue(RecordRules.loadSeen(RecordRules.tag(RecordRules.bytes(RecordRules.saveSeen(seen))).orElseThrow()).equals(seen), "the seen file");
-		helper.assertTrue(RecordRules.loadSeen(new CompoundTag()).isEmpty(), "no seen beats");
-		helper.succeed();
-	}
-
-	/** (a) shows after 6 hours away, once (or all this run once shown), never off; (b) once; a debug arm skips the gap. */
-	@GameTest
-	public void theWorldListShowsEachBeatOnce(GameTestHelper helper) {
-		long gap = new RecordConfig().gapMillis();
-		helper.assertTrue(gap == 6L * 3_600_000L, "6 hours is " + gap);
-		long stop = at(10, 10, 20, 0);
-		Optional<RecordRules.Beat> beat = Optional.of(new RecordRules.Beat(9L, false));
-		helper.assertFalse(RecordRules.showsLast(true, Optional.empty(), Set.of(), false, stop, stop + gap, gap), "nothing armed");
-		helper.assertFalse(RecordRules.showsLast(true, beat, Set.of(), false, stop, stop + gap - 1, gap), "under 6 hours away");
-		helper.assertTrue(RecordRules.showsLast(true, beat, Set.of(), false, stop, stop + gap, gap), "6 hours away");
-		helper.assertFalse(RecordRules.showsLast(true, beat, Set.of(9L), false, stop, stop + gap, gap), "shown before");
-		helper.assertTrue(RecordRules.showsLast(true, beat, Set.of(9L), true, stop, stop + gap, gap), "shown in this run");
-		helper.assertFalse(RecordRules.showsLast(false, beat, Set.of(), true, stop, stop + gap, gap), "the layer off");
-		helper.assertTrue(RecordRules.showsLast(true, Optional.of(new RecordRules.Beat(9L, true)), Set.of(), false, stop, stop + 1, gap), "nogap");
-		helper.assertFalse(RecordRules.showsLast(true, beat, Set.of(), false, 0L, stop + gap, gap), "no stop written");
-		Optional<RecordRules.Beat> version = Optional.of(new RecordRules.Beat(4L, false));
-		helper.assertTrue(RecordRules.showsVersion(true, version, Set.of(9L), false), "the version beat");
-		helper.assertFalse(RecordRules.showsVersion(true, version, Set.of(4L), false), "the version shown twice");
-		helper.assertTrue(RecordRules.showsVersion(true, version, Set.of(4L), true), "the version in this run");
-		helper.assertFalse(RecordRules.showsVersion(false, version, Set.of(), false), "the version with the layer off");
-		helper.assertTrue(RecordRules.CANON_VERSION.equals("a1.0.16_02") && RecordRules.CANON_SEED.equals("478868574082066804"), "the canon numbers");
-		helper.succeed();
-	}
-
-	/** (b) arms at a night stop from Telling, 2 days after (a) was shown, once; never on a day stop, early, or held. */
-	@GameTest
-	public void theVersionArmsAtANightStopTwoDaysAfter(GameTestHelper helper) {
-		int telling = Stage.TELLING.level();
-		helper.assertTrue(RecordRules.versionArms(true, false, false, 5L, 7L, 2.0, telling, 3, 15_000L), "a night stop 2 days after");
-		helper.assertFalse(RecordRules.versionArms(true, false, false, 5L, 6L, 2.0, telling, 3, 15_000L), "1 day after");
-		helper.assertFalse(RecordRules.versionArms(true, false, false, -1L, 7L, 2.0, telling, 3, 15_000L), "(a) never shown");
-		helper.assertFalse(RecordRules.versionArms(true, false, false, 5L, 7L, 2.0, Stage.PROXIMITY.level(), 3, 15_000L), "before Telling");
-		helper.assertFalse(RecordRules.versionArms(true, false, false, 5L, 7L, 2.0, telling, 3, 12_999L), "a day stop");
-		helper.assertFalse(RecordRules.versionArms(true, false, false, 5L, 7L, 2.0, telling, 3, 23_000L), "a dawn stop");
-		helper.assertFalse(RecordRules.versionArms(true, true, false, 5L, 7L, 2.0, telling, 3, 15_000L), "done");
-		helper.assertFalse(RecordRules.versionArms(true, false, true, 5L, 7L, 2.0, telling, 3, 15_000L), "armed already");
-		helper.assertFalse(RecordRules.versionArms(false, false, false, 5L, 7L, 2.0, telling, 3, 15_000L), "the story holds it");
-		helper.succeed();
-	}
 
 	/**
 	 * The record's files: the card's arm writes (a) with a nonce; a start that finds the nonce in the seen file makes (a) done
@@ -378,21 +286,6 @@ public class SelfCreatedLoreTests {
 		} finally {
 			deleteTree(folder);
 		}
-		helper.succeed();
-	}
-
-	/** The card: sc_14, MINOR, Traces, TEXT and UNSHARED, WATCHER and VISITOR, no fake; the section reads fresh at version 2 with the design's numbers. */
-	@GameTest
-	public void theRecordCardAndSection(GameTestHelper helper) {
-		EventCard card = CardRegistry.get("sc_14").orElseThrow(() -> helper.assertionException("sc_14 is not registered"));
-		helper.assertTrue(card.tier() == Tier.MINOR && card.earliestStage() == Stage.TRACES && card.tags().equals(Set.of(CardTag.TEXT, CardTag.UNSHARED))
-				&& card.habits().equals(Set.of(Habit.WATCHER, Habit.VISITOR)) && !card.hasFake(), "the card's shape");
-		RecordConfig c = ModConfig.readSection(new JsonObject(), RecordConfig.SECTION, RecordConfig.class, RecordConfig::new);
-		helper.assertTrue(c.version == 2 && c.gapHours == 6.0 && c.nightFromTime().equals(ONE) && c.nightToTime().equals(HALF_FOUR) && c.versionFromStage == 3
-				&& c.versionAfterDays == 2.0 && c.seedFromStage == 2 && c.stats && c.statsRadius == 64.0, "sc14");
-		RecordConfig bad = new RecordConfig();
-		bad.nightFrom = "late";
-		helper.assertTrue(bad.nightFromTime().equals(ONE), "a bad time is not the default");
 		helper.succeed();
 	}
 

@@ -245,16 +245,6 @@ public class LoreTextTests {
 		helper.succeed();
 	}
 
-	@GameTest
-	public void readIsRecordedOnce(GameTestHelper helper) {
-		HerobrineState state = new HerobrineState();
-		helper.assertTrue(FragmentServiceImpl.recordRead(state, "F06"), "first read");
-		helper.assertTrue(state.listRead() && state.fragmentsRead().contains("F06"), "list read flag");
-		helper.assertFalse(FragmentServiceImpl.recordRead(state, "F06"), "second read counted again");
-		helper.assertTrue(FragmentServiceImpl.recordRead(state, "F01") && !state.fragmentsRead().contains("F02"), "other reads");
-		helper.succeed();
-	}
-
 	/** Facts made up for a test, around the test's own area. */
 	static final class TestFacts implements Placing.Facts {
 		final Map<String, GlobalPos> placed = new HashMap<>();

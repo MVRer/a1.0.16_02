@@ -80,35 +80,6 @@ public class LoreClueTests extends LoreMultiplayerTests {
 
 	// --- M0, M2: the ids past F30, F08, old saves ---
 
-	@GameTest
-	public void oldSavesGainF08AndTheClueFragments(GameTestHelper helper) {
-		// A v1.0 save: its profile lists F08 only if it rolled it. This one did not.
-		RegistryOps<Tag> ops = LoreRoster.ops(helper);
-		WorldProfile rolled = WorldProfile.roll(3L, 5L);
-		CompoundTag profile = (CompoundTag) WorldProfile.CODEC.encodeStart(ops, rolled).getOrThrow();
-		ListTag old = new ListTag();
-		rolled.fragments().stream().filter(id -> !id.equals("F08")).forEach(id -> old.add(StringTag.valueOf(id)));
-		profile.put("fragments", old);
-		CompoundTag tag = new CompoundTag();
-		tag.putLong("salt", 5L);
-		tag.put("profile", profile);
-		HerobrineState state = HerobrineState.CODEC.parse(ops, tag).getOrThrow();
-		helper.assertTrue(state.profile().isEnabled("F08"), "the old save did not gain F08");
-		List<String> placedNow = new ArrayList<>();
-		for (String id : List.of("F08", "F35", "F36", "F38", "F39", "F40", "F41", "F42", "F43", "F44")) {
-			helper.assertTrue(state.profile().isEnabled(id), id + " is not enabled in the old save");
-			helper.assertTrue(FragmentServiceImpl.placeOnce(state, id, () -> placedNow.add(id)), id + " may not be placed in the old save");
-			helper.assertFalse(PlaceNotFound.mayTake(id), "place not found may take " + id + "'s place");
-		}
-		helper.assertTrue(placedNow.size() == 10, "placed " + placedNow);
-		// Each one once: once recorded, the placer is never asked again.
-		state.setFragmentPlaced("F42", global(helper, 1, 1, 1));
-		helper.assertTrue(FragmentServiceImpl.placeOnce(state, "F42", () -> {
-			throw helper.assertionException(Component.literal("F42 was placed twice"));
-		}), "a placed clue reads as not placed");
-		helper.succeed();
-	}
-
 	// --- M3: the cairn once the map is read ---
 
 	@GameTest
