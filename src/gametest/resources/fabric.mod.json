@@ -4,6 +4,9 @@
 	"version": "1.0.0",
 	"name": "a1.0.16_02 game tests",
 	"environment": "*",
+	"mixins": [
+		"a1016_02_gametest.mixins.json"
+	],
 	"entrypoints": {
 		"fabric-gametest": [
 			"com.forzacode.a1016_02.core.CoreGameTests",

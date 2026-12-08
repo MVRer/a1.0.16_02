@@ -8,7 +8,7 @@ import com.forzacode.a1016_02.accident.Traps;
 import com.forzacode.a1016_02.lore.sc.RecordRules;
 import org.junit.jupiter.api.Test;
 
-/** Unit tests moved down from {@link SelfCreatedR9LoreTests} (no world needed). */
+/** Unit tests moved down from SelfCreatedR9LoreTests (removed; its checks moved here) (no world needed). */
 class SelfCreatedR9LoreTestsUnit {
 	/**
 	 * The missing rung, the short bridge, the bare wool and the dark corner each take a block a player placed, ledgered

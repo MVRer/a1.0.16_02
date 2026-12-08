@@ -30,7 +30,7 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
 | ... several groups | `./gradlew runGameTest -Ptests=VerifyScCostTests,verify_v12` (one test server each, one after another) |
 | A when-asked survey | `./gradlew runGameTest -Ptests=<Class.method> -Pask=sc3fill=4` |
 | The whole suite, the jar (the check before a merge) | `./gradlew build` |
-| The suite again with nothing changed | `./gradlew runGameTest --rerun` (otherwise it is up to date) |
+| The suite again with nothing changed | `./gradlew runGameTest -Prerun` (otherwise it is up to date) |
 | Gallery screenshots, every exhibit and view in one window | `./gradlew gallery -Pgallery=00,16` (`all` for all) |
 | A real-terrain client run | `./gradlew gallery -Pask=sc2real -Pask.sc2real.only=<kinds,...>` |
 
@@ -45,7 +45,7 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
   resources on its classpath, `src/main/java` (some tests read the sources as text), `-Ptests` and `-Pask`. A failed run
   is never up to date. So a second `./gradlew build` with no change takes seconds, not 8 to 12 minutes, and prints
   `> Task :runGameTest UP-TO-DATE` instead of the "GAME TESTS COMPLETE" lines. **To repeat the suite on purpose** (a
-  verifier's "three runs in a row", hunting a flaky test): `./gradlew build runGameTest --rerun` each time; every one of
+  verifier's "three runs in a row", hunting a flaky test): `./gradlew build -Prerun` each time; every one of
   those runs the whole suite again. `--rerun-tasks` reruns every task, compilation included: for a from-scratch check.
 - **Where things are.** Report: `build/gametest-report.xml` (JUnit XML: failure names and messages). After a passing run
   the logs, world and survey files are in `build/run/gameTest-last/`; after a failing run they stay in
@@ -53,6 +53,18 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
 - **The gallery window** opens behind what you are using and does not take the focus (SDL hints; Fabric's client game
   tests render at a fixed size and ignore focus, so the PNGs are the same). `-Pgallery.focus` brings back the old way.
   There is no headless path for the window on macOS; `./gradlew runGalleryPlans` (no window) still renders the plans.
+
+## Shards
+
+Off by default (one server). `./gradlew runGameTest -Pshards=2` (or `build -Pshards=2`) without `-Ptests` splits the
+suite by registered class into **2 test servers that run at the same time** (`runGameTestPart2`, `runGameTestPart3`):
+less time, more heat while it runs, balanced by `gradle/gametest-weights.properties`
+(seconds per class). Reports: `build/gametest-report-part*.xml`; logs: `build/run/gameTestPart*-last/`.
+- More than 2 shards also needs `-Pslots.servers=<n>` and `--max-workers=<n>`.
+- `-Prerun` runs the game tests again with nothing changed (with shards, `--rerun` only reaches `runGameTest` itself,
+  which then runs just vanilla's `always_pass` after them).
+- After a full run, `./gradlew updateGameTestWeights` rewrites the weights so the shards stay even; commit it.
+- A test selection may list several globs separated by commas (the game test mod's `GameTestSelectionMixin`).
 
 ## Test layers
 

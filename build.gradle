@@ -249,13 +249,14 @@ abstract class MachineSlots implements org.gradle.api.services.BuildService<Para
 	}
 
 	private static final org.gradle.api.logging.Logger LOG = org.gradle.api.logging.Logging.getLogger(MachineSlots)
-	private java.nio.channels.FileChannel channel
-	private java.nio.channels.FileLock lock
+	private final Map<String, java.nio.channels.FileLock> locks = [:]
 
-	/** Blocks until this build holds one of the machine's slots of this kind. */
-	synchronized void acquire(String task) {
-		if (lock != null) {
-			return
+	/** Blocks until this task holds one of the machine's slots of this kind (one build may hold several, one per task). */
+	void acquire(String task) {
+		synchronized (locks) {
+			if (locks.containsKey(task)) {
+				return
+			}
 		}
 		File dir = new File(parameters.lockDir.get())
 		dir.mkdirs()
@@ -263,24 +264,25 @@ abstract class MachineSlots implements org.gradle.api.services.BuildService<Para
 		int slots = Math.max(1, parameters.slots.get())
 		boolean told = false
 		while (true) {
-			for (int i = 0; i < slots; i++) {
-				File file = new File(dir, kind + "-" + i + ".lock")
-				def ch = java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.CREATE,
-						java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)
-				java.nio.channels.FileLock got = null
-				try {
-					got = ch.tryLock()
-				} catch (java.nio.channels.OverlappingFileLockException ignored) {
+			synchronized (locks) {
+				for (int i = 0; i < slots; i++) {
+					File file = new File(dir, kind + "-" + i + ".lock")
+					def ch = java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.CREATE,
+							java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)
+					java.nio.channels.FileLock got = null
+					try {
+						got = ch.tryLock()
+					} catch (java.nio.channels.OverlappingFileLockException ignored) {
+					}
+					if (got != null) {
+						ch.truncate(0)
+						ch.write(java.nio.ByteBuffer.wrap(("pid " + ProcessHandle.current().pid() + ": " + task + " since " + new Date() + "\n")
+								.getBytes("UTF-8")))
+						locks[task] = got
+						return
+					}
+					ch.close()
 				}
-				if (got != null) {
-					ch.truncate(0)
-					ch.write(java.nio.ByteBuffer.wrap(("pid " + ProcessHandle.current().pid() + ": " + task + " since " + new Date() + "\n")
-							.getBytes("UTF-8")))
-					channel = ch
-					lock = got
-					return
-				}
-				ch.close()
 			}
 			if (!told) {
 				told = true
@@ -292,19 +294,27 @@ abstract class MachineSlots implements org.gradle.api.services.BuildService<Para
 		}
 	}
 
-	synchronized void release() {
-		try {
-			lock?.release()
-			channel?.close()
-		} finally {
-			lock = null
-			channel = null
+	void release(String task) {
+		java.nio.channels.FileLock lock
+		synchronized (locks) {
+			lock = locks.remove(task)
+		}
+		if (lock != null) {
+			try {
+				lock.release()
+			} finally {
+				lock.channel().close()
+			}
 		}
 	}
 
 	@Override
 	void close() {
-		release()
+		List<String> held
+		synchronized (locks) {
+			held = new ArrayList<>(locks.keySet())
+		}
+		held.each { release(it) }
 	}
 }
 
@@ -313,13 +323,13 @@ def serverSlot = gradle.sharedServices.registerIfAbsent("a1016ServerSlot", Machi
 	parameters.lockDir.set(slotDir)
 	parameters.kind.set("server")
 	parameters.slots.set(providers.gradleProperty("slots.servers").map { it as Integer }.orElse(2))
-	maxParallelUsages = 1
+	maxParallelUsages = providers.gradleProperty("slots.servers").map { it as Integer }.orElse(2)
 }
 def windowSlot = gradle.sharedServices.registerIfAbsent("a1016WindowSlot", MachineSlots) {
 	parameters.lockDir.set(slotDir)
 	parameters.kind.set("window")
 	parameters.slots.set(providers.gradleProperty("slots.windows").map { it as Integer }.orElse(1))
-	maxParallelUsages = 1
+	maxParallelUsages = providers.gradleProperty("slots.windows").map { it as Integer }.orElse(1)
 }
 
 // -Ptests: Fabric names a test camelToSnake(ClassSimpleName + "_" + method) (TestAnnotationLocator).
@@ -335,6 +345,33 @@ def testPatterns = providers.gradleProperty("tests").getOrElse("").split(",").co
 		p = p + "*"
 	}
 	p
+}
+// Shards (docs/DEV_WORKFLOW.md "Shards"): with -Pshards=<n> (off by default: one server) and no -Ptests, the suite is
+// split by registered class into <n> test servers that run at the same time, balanced by gradle/gametest-weights.properties (seconds per class
+// from a full run; ./gradlew updateGameTestWeights rewrites it). They are runGameTest's parts; runGameTest itself then runs
+// only vanilla's always_pass test after them, so `./gradlew runGameTest` and `build` still mean the whole suite.
+// -Pshards=1 runs it all in one server, as before. A selection with commas needs the game test mod's mixin
+// (gametest.mixin.GameTestSelectionMixin).
+def shardCount = providers.gradleProperty("shards").map { it as Integer }.getOrElse(1)
+if (testPatterns.isEmpty() && shardCount > 1) {
+	def registered = new groovy.json.JsonSlurper().parseText(providers.fileContents(
+			layout.projectDirectory.file("src/gametest/resources/fabric.mod.json")).asText.get()).entrypoints."fabric-gametest"
+	def weights = new Properties()
+	def weightText = providers.fileContents(layout.projectDirectory.file("gradle/gametest-weights.properties")).asText.orNull
+	if (weightText != null) {
+		weights.load(new StringReader(weightText))
+	}
+	def weightOf = { String cls -> weights.getProperty(cls, "1") as double }
+	def loads = (0..<shardCount).collect { 0.0d }
+	def globs = (0..<shardCount).collect { [] }
+	registered.collect { String fq -> fq.substring(fq.lastIndexOf('.') + 1) }
+			.sort { a, b -> weightOf(b) <=> weightOf(a) ?: a <=> b }
+			.each { String cls ->
+				int i = (0..<shardCount).min { loads[it] }
+				loads[i] += weightOf(cls)
+				globs[i] << "a1016_02_gametest:" + cls.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_*"
+			}
+	testPatterns = ["minecraft:always_pass"] + globs.collect { it.join(",") }
 }
 // -Pask: the when-asked switches; -Pask.<name>=<value> for a value with commas in it.
 def asks = providers.gradleProperty("ask").getOrElse("").split(",").collect { it.trim() }.findAll { !it.isEmpty() }.collectEntries {
@@ -386,6 +423,10 @@ def trackGameTestRun = { String taskName, String runDir, File report, boolean ow
 		inputs.property("tests", testFilterInput)
 		inputs.property("asks", askInput)
 		outputs.file(report).withPropertyName("report")
+		// -Prerun: run the game tests again with nothing changed (--rerun only reaches the task named on the command line).
+		if (providers.gradleProperty("rerun").isPresent()) {
+			outputs.upToDateWhen { false }
+		}
 		doFirst {
 			File d = dir.get().asFile
 			d.listFiles()?.findAll { it.name != "eula.txt" }?.each { it.isDirectory() ? it.deleteDir() : it.delete() }
@@ -419,7 +460,7 @@ def slotUser = { String name -> "${name} in ${projectDir}".toString() }
 	tasks.named(name) {
 		usesService(serverSlot)
 		doFirst { serverSlot.get().acquire(who) }
-		doLast { serverSlot.get().release() }
+		doLast { serverSlot.get().release(who) }
 	}
 }
 // The unit layer's JVM (2 GB): at most 2 at a time on this machine, so several worktrees can't pile them up.
@@ -427,20 +468,20 @@ def unitSlot = gradle.sharedServices.registerIfAbsent("a1016UnitSlot", MachineSl
 	parameters.lockDir.set(slotDir)
 	parameters.kind.set("unit")
 	parameters.slots.set(providers.gradleProperty("slots.units").map { it as Integer }.orElse(2))
-	maxParallelUsages = 1
+	maxParallelUsages = providers.gradleProperty("slots.units").map { it as Integer }.orElse(2)
 }
 tasks.named("test") {
 	def who = slotUser("test")
 	usesService(unitSlot)
 	doFirst { unitSlot.get().acquire(who) }
-	doLast { unitSlot.get().release() }
+	doLast { unitSlot.get().release(who) }
 }
 ["runClientGameTest", "runDevGallery"].each { name ->
 	def who = slotUser(name)
 	tasks.named(name) {
 		usesService(windowSlot)
 		doFirst { windowSlot.get().acquire(who) }
-		doLast { windowSlot.get().release() }
+		doLast { windowSlot.get().release(who) }
 	}
 }
 
@@ -490,5 +531,33 @@ publishing {
 		// Notice: This block does NOT have the same function as the block in the top level.
 		// The repositories here will be used for publishing your artifact, not for
 		// retrieving dependencies.
+	}
+}
+
+// ./gradlew updateGameTestWeights: after a full game test run, rewrite gradle/gametest-weights.properties (seconds per
+// registered class, summed from build/gametest-report*.xml), which balances the shards.
+tasks.register("updateGameTestWeights") {
+	group = "a1016"
+	description = "Rewrites gradle/gametest-weights.properties from the last full game test run's reports."
+	def reports = fileTree(layout.buildDirectory) { include "gametest-report*.xml" }
+	def modJson = file("src/gametest/resources/fabric.mod.json")
+	def out = file("gradle/gametest-weights.properties")
+	doLast {
+		def classes = new groovy.json.JsonSlurper().parse(modJson).entrypoints."fabric-gametest"
+				.collect { String fq -> fq.substring(fq.lastIndexOf('.') + 1) }
+		def prefix = classes.collectEntries { [(it): "a1016_02_gametest:" + it.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_"] }
+		def seconds = classes.collectEntries { [(it): 0.0d] }
+		reports.files.each { report ->
+			(report.text =~ /<testcase[^>]*name="([^"]+)"[^>]*time="([\d.]+)"/).each { all, id, time ->
+				def cls = classes.find { id.startsWith(prefix[it]) }
+				if (cls != null) {
+					seconds[cls] += time as double
+				}
+			}
+		}
+		out.text = "# Seconds each registered game test class takes in a full run: how build.gradle balances the shards.\n" +
+				"# Rewritten by ./gradlew updateGameTestWeights after a full run.\n" +
+				seconds.sort { -it.value }.collect { k, v -> String.format(Locale.ROOT, "%s=%.1f", k, Math.max(v, 0.1d)) }.join("\n") + "\n"
+		logger.lifecycle("wrote ${out} (${seconds.size()} classes, ${String.format(Locale.ROOT, '%.0f', seconds.values().sum())} s)")
 	}
 }
