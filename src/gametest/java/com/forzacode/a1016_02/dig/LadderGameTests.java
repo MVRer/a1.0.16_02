@@ -44,6 +44,9 @@ import net.minecraft.world.phys.Vec3;
  * of the dig test classes ({@link DigMultiplayerTests} extends it).
  */
 public class LadderGameTests {
+	/** The tick by which rung 2's steps, stopped or not, have ended (the tests used to wait this long, then check). */
+	private static final int STEPS_DEADLINE = 200;
+
 	/**
 	 * The detector finds a straight tunnel players dug (a torch in it, a 2-wide one, a strip mine with a branch every 2
 	 * cells) behind the player along their heading, and refuses a natural cave, a bend, water in it or beside it, a run
@@ -289,15 +292,18 @@ public class LadderGameTests {
 			LadderRig.look(bea, LadderRig.NORTH); // to the side, 90 degrees off
 			turned[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(turned[0] != Long.MAX_VALUE, "they have not turned yet");
 			helper.assertFalse(LadderRig.walking(alex) || LadderRig.walking(bea), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!back.heard.isEmpty() && back.heard.size() <= 2, "Alex turned after the second step and heard " + back.heard.size());
 			helper.assertTrue(back.heard.stream().allMatch(step -> step.tick() <= turned[0]), "a step played after Alex turned");
 			helper.assertTrue(side.heard.size() >= side.config.ladderComingStepsMin, "looking to the side stopped Bea's steps: " + side.heard.size());
 			int last = LadderRig.backAlongX(bea, side.heard.getLast().pos());
 			helper.assertTrue(last >= side.config.ladderComingStopMin && last <= side.config.ladderComingStopMax, "Bea's steps stop " + last + " back");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -327,11 +333,14 @@ public class LadderGameTests {
 			LadderRig.move(sam, g.at(34, 3, 4 + 20));
 			came[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(came[0] != Long.MAX_VALUE, "the friend has not come close yet");
 			helper.assertFalse(LadderRig.walking(alex), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.stream().allMatch(step -> step.tick() <= came[0]), "a step played once the friend came close");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -367,13 +376,16 @@ public class LadderGameTests {
 			LadderRig.move(sam, g.at(34, 3, 4 + 20));
 			came[0] = g.level.getServer().getTickCount();
 		});
-		helper.runAfterDelay(200, () -> {
+		// The check runs once the steps have ended (an ended walk is dropped and never plays again), no later than the
+		// tick it used to wait for (STEPS_DEADLINE): the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(came[0] != Long.MAX_VALUE, "the spectator has not come close yet");
 			helper.assertFalse(LadderRig.walking(alex), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= STEPS_DEADLINE, "the steps never ended (by tick " + STEPS_DEADLINE + ")");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.stream().allMatch(step -> step.tick() <= came[0]), "a step played once the spectator came close");
 			helper.assertTrue("someone came close".equals(walk.stopped) && walk.played() < walk.steps.size(), "the steps did not stop for the spectator: "
 					+ walk.describe());
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 
@@ -568,13 +580,20 @@ public class LadderGameTests {
 		helper.assertTrue(fireWithTheStubFigure(rig, bob) == FireResult.NO_SPOT, "the stub figure gave a spot");
 		rig.figureCan = true;
 		helper.assertTrue(rig.fire(Ladder.Rung.GLIMPSE, bob, false, true, 62L) == FireResult.FIRED, "rung 3 did not fire");
-		helper.runAfterDelay(10, () -> LadderRig.look(bob, LadderRig.WEST));
-		helper.runAfterDelay(150, () -> {
+		boolean[] turned = {false};
+		helper.runAfterDelay(10, () -> {
+			LadderRig.look(bob, LadderRig.WEST);
+			turned[0] = true;
+		});
+		// The check runs once the steps have ended (an ended walk is dropped and never plays or calls him again), no later
+		// than the tick it used to wait for: the same checks, without idling out the rest of the wait.
+		helper.succeedWhen(() -> {
+			helper.assertTrue(turned[0], "Bob has not turned yet");
 			helper.assertFalse(LadderRig.walking(bob), "the steps never ended");
+			helper.assertTrue(helper.getTick() <= 150, "the steps never ended (by tick 150)");
 			helper.assertTrue(rig.spawns().isEmpty(), "he was there although Bob turned before the last step");
 			helper.assertTrue(!rig.heard.isEmpty() && rig.heard.size() <= 2, "Bob heard " + rig.heard.size() + " steps");
 			g.keepLoaded(false);
-			helper.succeed();
 		});
 	}
 

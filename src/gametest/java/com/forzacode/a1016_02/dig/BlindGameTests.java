@@ -465,25 +465,30 @@ public class BlindGameTests extends LadderGameTests {
 		helper.assertTrue(rig.fire(Blind.Kind.DOOR, alex, false, false, 2L) == FireResult.FIRED && rig.heard.size() == 1, "the door did not open");
 		BlindCues.Sequence came = BlindRig.sequence(alex);
 		helper.assertTrue(came != null, "no close to come");
-		helper.runAfterDelay(5, () -> LadderRig.move(sam, g.at(20, 2, 20 + 20)));
 		BlindCues.Sequence[] looked = {null};
-		helper.runAfterDelay(60, () -> {
-			helper.assertTrue("someone came close".equals(came.stopped) && rig.heard.size() == 1, "the door closed with the spectator 20 away: "
-					+ came.describe());
-			LadderRig.move(sam, g.at(20, 2, 20 + 60));
-			rig.heard.clear();
-			helper.assertTrue(rig.fire(Blind.Kind.DOOR, alex, false, false, 3L) == FireResult.FIRED && rig.heard.size() == 1, "the door did not open again");
-			looked[0] = BlindRig.sequence(alex);
-		});
-		helper.runAfterDelay(65, () -> rig.crew.watch.onBlindState(alex, false));
-		helper.runAfterDelay(120, () -> {
-			helper.assertTrue(looked[0] != null && "they are looking again".equals(looked[0].stopped) && rig.heard.size() == 1,
-					"the door closed after the menu did: " + (looked[0] == null ? "none" : looked[0].describe()));
-			helper.assertTrue(SoundCues.hearers(g.level, List.of(sam), Vec3.atCenterOf(g.at(14, 2, 23)), rig.config.blindDoorVolume).isEmpty(),
-					"the spectator 60 away could hear the door");
-			g.keepLoaded(false);
-			helper.succeed();
-		});
+		// Each check runs once the door's sounds have ended (an ended sequence is dropped and never plays again), no later
+		// than the tick it used to wait for (60, then 120): the same checks, without idling out the rest of the wait.
+		helper.startSequence()
+				.thenExecuteAfter(5, () -> LadderRig.move(sam, g.at(20, 2, 20 + 20)))
+				.thenWaitUntil(() -> helper.assertTrue(BlindRig.sequence(alex) == null, "the door is still sounding: " + came.describe()))
+				.thenExecute(() -> {
+					helper.assertTrue("someone came close".equals(came.stopped) && rig.heard.size() == 1 && helper.getTick() <= 60,
+							"the door closed with the spectator 20 away: " + came.describe());
+					LadderRig.move(sam, g.at(20, 2, 20 + 60));
+					rig.heard.clear();
+					helper.assertTrue(rig.fire(Blind.Kind.DOOR, alex, false, false, 3L) == FireResult.FIRED && rig.heard.size() == 1, "the door did not open again");
+					looked[0] = BlindRig.sequence(alex);
+				})
+				.thenExecuteAfter(5, () -> rig.crew.watch.onBlindState(alex, false))
+				.thenWaitUntil(() -> helper.assertTrue(BlindRig.sequence(alex) == null, "the door is still sounding after the menu closed"))
+				.thenExecute(() -> {
+					helper.assertTrue(looked[0] != null && "they are looking again".equals(looked[0].stopped) && rig.heard.size() == 1
+							&& helper.getTick() <= 120, "the door closed after the menu did: " + (looked[0] == null ? "none" : looked[0].describe()));
+					helper.assertTrue(SoundCues.hearers(g.level, List.of(sam), Vec3.atCenterOf(g.at(14, 2, 23)), rig.config.blindDoorVolume).isEmpty(),
+							"the spectator 60 away could hear the door");
+					g.keepLoaded(false);
+				})
+				.thenSucceed();
 	}
 
 	/** {@code /a1016 dig blind}: the lines (the moment, each card's answer, the sounds, the arm) and the commands parse. */
