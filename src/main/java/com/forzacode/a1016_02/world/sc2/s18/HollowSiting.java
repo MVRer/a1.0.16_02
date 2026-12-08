@@ -75,6 +75,14 @@ public final class HollowSiting implements Siting {
 
 	@Override
 	public Optional<Start> find(Query query) {
+		return find(query, biome -> biome.is(BIOMES));
+	}
+
+	/**
+	 * {@link #find(Query)} with the kind's biomes given as a test: the tag {@link #BIOMES} in a world; a check run outside
+	 * one (no data pack, so no tags bound) gives the tag's own list.
+	 */
+	public Optional<Start> find(Query query, java.util.function.Predicate<Holder<Biome>> inBiomes) {
 		Sc18Config config = query.snapshot().config(S18.ID, Sc18Config.class);
 		if (config == null) {
 			return Optional.empty();
@@ -84,7 +92,7 @@ public final class HollowSiting implements Siting {
 		int cz = query.chunk().getMiddleBlockZ();
 		int middle = terrain.ground(cx, cz);
 		Holder<Biome> biome = terrain.biome(cx, middle, cz);
-		if (!biome.is(BIOMES)) {
+		if (!inBiomes.test(biome)) {
 			return Optional.empty();
 		}
 		// Version 3's early refusal (R3-3): the middle and the four edges' middles first; a land that flat holds no mountain.
