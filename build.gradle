@@ -200,6 +200,12 @@ tasks.named("test", Test) {
 	maxHeapSize = "2g"
 	// One JVM: Minecraft's Bootstrap is paid once for the whole layer.
 	maxParallelForks = 1
+	// Fabric Loader writes logs/ and config/ into the working directory: keep them in build/, out of the project's
+	// tracked files. Tests that read sources as text find the project in the system property a1016_02.projectDir.
+	def unitRunDir = layout.buildDirectory.dir("run/unit")
+	workingDir = unitRunDir.get().asFile
+	systemProperty "a1016_02.projectDir", projectDir.absolutePath
+	doFirst { unitRunDir.get().asFile.mkdirs() }
 	testLogging {
 		events "failed"
 		exceptionFormat "full"
