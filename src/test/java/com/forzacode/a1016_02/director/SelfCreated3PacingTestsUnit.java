@@ -3,6 +3,7 @@ package com.forzacode.a1016_02.director;
 import static com.forzacode.a1016_02.director.SelfCreated3PacingTests.DENSE_SHARE;
 import static com.forzacode.a1016_02.director.SelfCreated3PacingTests.PlaceRows;
 import static com.forzacode.a1016_02.director.SelfCreated3PacingTests.runs;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.forzacode.a1016_02.A1016_02;
@@ -13,6 +14,7 @@ import com.forzacode.a1016_02.testing.Mc;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -121,5 +123,46 @@ class SelfCreated3PacingTestsUnit {
 					at + "s " + java.util.Arrays.toString(cfg.laterShares));
 			assertTrue(cfg.gapMinutes == 40, at + "t " + cfg.gapMinutes);
 		}
+	}
+
+	/**
+	 * The wave's moments that are no card (R3-P): 32b and 32c through the director's hook and an answer below the pit
+	 * start the player's wave gap; another answer does not; a player the director keeps no pacing for, or rules without
+	 * a gap, change nothing; and in the dry runs the crumbs' moments never come inside a gap while 33's start one.
+	 * Moved down from {@link SelfCreated3PacingTests#theCrumbsAndTheDepthsStartTheWaveGap}, which keeps the check through
+	 * the live director on a server.
+	 */
+	@Test
+	void theCrumbsAndTheDepthsStartTheWaveGap() {
+		DirectorMemory memory = new DirectorMemory();
+		UUID ana = UUID.randomUUID();
+		PacingMemory pacing = memory.pacing(ana, 0);
+		long gap = 30 * 60 * 20;
+		assertFalse(DirectorImpl.inWaveGap(pacing, 100_000, gap), "no gap before any moment");
+		assertTrue(DirectorImpl.waveMoment(memory, ana, 100_000, gap) && pacing.lastGroup() == 100_000, "the moment starts the gap");
+		assertTrue(DirectorImpl.inWaveGap(pacing, 100_000 + gap - 1, gap) && !DirectorImpl.inWaveGap(pacing, 100_000 + gap, gap), "30 min");
+		assertFalse(DirectorImpl.waveMoment(memory, UUID.randomUUID(), 100_000, gap), "no pacing, no gap");
+		assertFalse(DirectorImpl.waveMoment(memory, ana, 200_000, 0) || pacing.lastGroup() != 100_000, "rules without a gap");
+		assertTrue(DirectorImpl.belowThePit("33b") && DirectorImpl.belowThePit("33f") && !DirectorImpl.belowThePit("16b")
+				&& !DirectorImpl.belowThePit(null), "below the pit");
+		long hour = 72_000;
+		assertTrue(DirectorImpl.waveMomentMay(null, 0, hour, gap), "no pacing kept: nothing held");
+		assertFalse(DirectorImpl.waveMomentMay(pacing, hour - 1, hour, gap), "in the first hour");
+		assertFalse(DirectorImpl.waveMomentMay(pacing, 100_000 + gap - 1, hour, gap), "in the gap");
+		assertTrue(DirectorImpl.waveMomentMay(pacing, 100_000 + gap, hour, gap), "after the gap");
+		List<CardInfo> all = DirectorTestSupport.registryDeck();
+		List<DirectorSim.Result> runs = runs(Tempo.SLOW_BURN, all, new Sc01Config(), new Sc01Config(), null, null, p -> {
+			p.crumbsPerHour = 2;
+			p.visitsPerHour = 2;
+			p.depthsShare = 1;
+		});
+		int crumbs = 0;
+		int depths = 0;
+		for (DirectorSim.Result r : runs.subList(0, 48)) {
+			assertTrue(r.violations.isEmpty(), "seed " + r.params.seed + ": " + r.violations);
+			crumbs += (int) r.events.stream().filter(e -> e.kind() == DirectorSim.Kind.MOMENT && e.cardId().startsWith("32")).count();
+			depths += (int) r.events.stream().filter(e -> e.kind() == DirectorSim.Kind.MOMENT && e.cardId().equals("33")).count();
+		}
+		assertTrue(crumbs > 0 && depths > 0, "no moments: " + crumbs + ", " + depths);
 	}
 }
