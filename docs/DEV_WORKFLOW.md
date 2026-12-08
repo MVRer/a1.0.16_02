@@ -25,19 +25,19 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
 |---|---|
 | Compile while editing (seconds; no game) | `./gradlew compileGametestJava` |
 | Just the jar, no game tests (seconds when warm) | `tools/build.sh [<branch>]` (`tools/build-cool.sh`: throttled) |
+| The local check before a commit or merge | `tools/check.sh` (unit tests + the game tests of what you changed) |
 | Run some game tests | `./gradlew runGameTest -Ptests=SelfCreated3FindTests` |
 | ... one test | `./gradlew runGameTest -Ptests=SelfCreated3FindTests.someMethod` |
-| ... several groups | `./gradlew runGameTest -Ptests=VerifyScCostTests,verify_v12` (one test server each, one after another) |
+| ... several groups | `./gradlew runGameTest -Ptests=VerifyScCostTests,verify_v12` (all in one test server) |
 | A when-asked survey | `./gradlew runGameTest -Ptests=<Class.method> -Pask=sc3fill=4` |
-| The whole suite, the jar (the check before a merge) | `./gradlew build` |
+| The whole suite, the jar (what CI runs; the gate before a merge) | `./gradlew build` (or `tools/check.sh --all`) |
 | The suite again with nothing changed | `./gradlew runGameTest -Prerun` (otherwise it is up to date) |
 | Gallery screenshots, every exhibit and view in one window | `./gradlew gallery -Pgallery=00,16` (`all` for all) |
 | A real-terrain client run | `./gradlew gallery -Pask=sc2real -Pask.sc2real.only=<kinds,...>` |
 
 - **`-Ptests`** takes a test id glob (`*`, `?`), a prefix, or a CamelCase class name (optionally `.method`), turned into
-  the id the way Fabric names tests (`SelfCreated3FindTests` is `a1016_02_gametest:self_created3find_tests*`). Vanilla's
-  filter takes one glob, so each further pattern gets its own test server (`runGameTestPart2`, ...); a server starts in
-  about 6 seconds. No more `JAVA_TOOL_OPTIONS` or init scripts.
+  the id the way Fabric names tests (`SelfCreated3FindTests` is `a1016_02_gametest:self_created3find_tests*`). Several
+  patterns run in one test server (the game test mod's mixin); a server starts in about 6 seconds. No more `JAVA_TOOL_OPTIONS` or init scripts.
 - **`-Pask=<name>[=<value>],...`** sets `-Da1016_02.<name>=<value>` (default `true`) on the test servers and the client
   test run: the surveys and the other switches that only run when asked. A value with commas: `-Pask.<name>=<value>`.
   The surveys stay registered in the suite as before (without their switch they pass at once and cost nothing).
@@ -86,10 +86,17 @@ so a check that needs neither doesn't pay for them.
 
 ## CI
 
-`.github/workflows/build.yml`, sized to the free minutes: it runs on pull requests, on pushes to `main` and
-`self-created`, and by hand (with a "quick" switch: jar and unit tests only). A push to any other branch runs nothing, so
-a commit never runs twice as push and PR; tags never run (releases are built locally by `tools/release.sh`); docs-only
-changes don't run; a newer push cancels the run still going. Gradle and Loom's Minecraft setup are cached.
+**CI is the gate for the whole game test suite.** Locally, run `tools/check.sh`: the unit tests plus the game tests of
+the packages your branch changed, in one test server (`--dry-run` shows what it would run, `--all` runs everything,
+`--cool` throttles). A change to shared code (core, resources, mixins, build files) runs only the unit tests locally
+and leaves the suite to CI. Before merging into self-created or main, CI must be green on the branch: push it (main,
+self-created and PRs run by themselves) or `gh workflow run build.yml --ref <branch>`, then `gh run watch`.
+
+`.github/workflows/build.yml`: job **build** (the jar and the unit tests) and job **game tests** in two shards on two
+runners at once (`./gradlew runGameTest -Pshard=<i>/2`). It runs on pull requests, on pushes to `main` and
+`self-created`, and by hand (a "quick" switch runs only the build job). A push to any other branch runs nothing, so a
+commit never runs twice as push and PR; tags never run; docs-only changes don't run; a newer push cancels the run still
+going. Gradle and Loom's Minecraft setup are cached. The repo is public: Actions minutes are free.
 
 ## What runs where
 
@@ -101,8 +108,8 @@ changes don't run; a newer push cancels the run still going. Gradle and Loom's M
 
 1. **Work the fix out completely before testing.** Read, reason, write the whole change; compile with
    `./gradlew compileGametestJava` as you go. A test run is for a finished piece, not for each small edit.
-2. **Iterate with `-Ptests`** on the classes you own. Run the whole suite **once**, when your piece is done, then commit.
-   Never run it twice in a row without a change (it would be up to date anyway), never "to be sure".
+2. **Iterate with `-Ptests`** on the classes you own. When your piece is done, run `tools/check.sh`, then commit.
+   Never run the whole suite locally: CI runs it on the merged branch (the gate before a merge).
 3. **One game window at a time, machine-wide.** Put every exhibit id and view you need into **one** gallery run.
    Don't re-run the gallery for a small tweak; batch the tweaks.
 4. **Own your files.** Each worker gets its own classes, test classes, test environments and doc sections. The shared
