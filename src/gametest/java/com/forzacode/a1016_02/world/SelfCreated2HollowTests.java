@@ -1032,10 +1032,27 @@ public class SelfCreated2HollowTests {
 	}
 
 	/** The starts siting makes in the mountains near the real seed's stony and jagged peaks, and how long each took. */
-	private record RealStarts(Terrain terrain, List<Start> starts, List<Double> millis, int asked) {
+	private record RealStarts(Terrain terrain, List<Start> starts, List<Double> millis, int asked, int minY, int maxY) {
 	}
 
-	private static RealStarts realStarts(ServerLevel level) {
+	/** The real starts, found once a server for the tests that read them (the same seed, noise and height: the same starts). */
+	private static RealStarts realStartsFound;
+
+	/**
+	 * The real starts, sited once and kept: the search is a pure function of the seed's noise and the level's height, so
+	 * every test that reads them gets what its own search would (the noise terrain answers the same whatever it has read
+	 * before: SelfCreated2HeightsTests), and the search (up to 121 chunks sited over the real noise) is not paid again.
+	 */
+	private static synchronized RealStarts realStarts(ServerLevel level) {
+		RealStarts found = realStartsFound;
+		if (found == null || found.minY() != level.getMinY() || found.maxY() != level.getMaxY()) {
+			found = searchRealStarts(level);
+			realStartsFound = found;
+		}
+		return found;
+	}
+
+	private static RealStarts searchRealStarts(ServerLevel level) {
 		Terrain terrain = realTerrain(level);
 		Sc18Config config = new Sc18Config();
 		List<Start> starts = new ArrayList<>();
@@ -1054,7 +1071,7 @@ public class SelfCreated2HollowTests {
 				}
 			}
 		}
-		return new RealStarts(terrain, starts, millis, asked);
+		return new RealStarts(terrain, List.copyOf(starts), List.copyOf(millis), asked, level.getMinY(), level.getMaxY());
 	}
 
 	/**

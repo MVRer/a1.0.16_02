@@ -411,10 +411,20 @@ public class SelfCreated2HeightsTests {
 		helper.succeed();
 	}
 
-	/** The generator's own column reads, one by one (what the kit's noise terrain must equal whatever it caches). */
+	/**
+	 * The generator's own column reads, one by one (what the kit's noise terrain must equal whatever it caches). Each
+	 * column (and each column's ground and surface) is asked of the generator once and kept: the generator's reads are a
+	 * pure function of x and z over this world's noise, so asking again gives the same answer; a shape's fill asks a
+	 * column's ground several times and its blocks one by one, and asking the generator each time cost the test half its
+	 * minute (about 0.2 ms a ground). Nothing of the kit's own terrain is shared: what is kept here is only ever the
+	 * generator's answer.
+	 */
 	static Terrain columnByColumn(Sc2RealNoise.World world) {
 		net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator g = world.generator();
 		Terrain biomes = world.terrain();
+		java.util.Map<Long, net.minecraft.world.level.NoiseColumn> columns = new java.util.concurrent.ConcurrentHashMap<>();
+		java.util.Map<Long, Integer> grounds = new java.util.concurrent.ConcurrentHashMap<>();
+		java.util.Map<Long, Integer> surfaces = new java.util.concurrent.ConcurrentHashMap<>();
 		return new Terrain() {
 			@Override
 			public int seaLevel() {
@@ -428,12 +438,14 @@ public class SelfCreated2HeightsTests {
 
 			@Override
 			public int ground(int x, int z) {
-				return g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1;
+				return grounds.computeIfAbsent(ChunkPos.pack(x, z),
+						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1);
 			}
 
 			@Override
 			public int surface(int x, int z) {
-				return g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1;
+				return surfaces.computeIfAbsent(ChunkPos.pack(x, z),
+						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1);
 			}
 
 			@Override
@@ -446,7 +458,7 @@ public class SelfCreated2HeightsTests {
 				if (y < world.minY() || y > world.maxY()) {
 					return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 				}
-				return g.getBaseColumn(x, z, world.height(), world.random()).getBlock(y);
+				return columns.computeIfAbsent(ChunkPos.pack(x, z), k -> g.getBaseColumn(x, z, world.height(), world.random())).getBlock(y);
 			}
 		};
 	}
@@ -463,8 +475,9 @@ public class SelfCreated2HeightsTests {
 		Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
 		Map<String, Found> found = firstStarts(level, world, snapshot, 120);
 		List<String> wrong = new ArrayList<>();
-		Terrain plain = columnByColumn(world);
 		for (Found f : found.values()) {
+			// Its own for each kind: the generator's columns it keeps are let go with the kind.
+			Terrain plain = columnByColumn(world);
 			Sc2Kind kind = Sc2Kind.get(f.kind());
 			Shape cached = f.shape();
 			com.forzacode.a1016_02.world.sc2.kit.Start start = sited(world, f.structure(), kind, f.chunk(), snapshot).start();
