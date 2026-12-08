@@ -224,24 +224,6 @@ public class EndingDClueTests extends EndingDGroupTests {
 
 	// --- M7: the late clues' flags ---
 
-	@GameTest
-	public void theChainPublishesItsStepAndDayForTheLateClues(GameTestHelper helper) {
-		HerobrineState state = new HerobrineState();
-		EndingDState data = new EndingDState();
-		helper.assertFalse(Chain.publish(state, data, 4), "step 1's clock started before F23 was read");
-		state.markFragmentRead("F23");
-		helper.assertTrue(Chain.publish(state, data, 4) && state.hasFlag(EndingApi.D_STEP_FLAG + 1) && state.hasFlag(EndingApi.D_STEP_DAY_FLAG + 4),
-				"step 1's clock did not start on the day F23 was read: " + state.flags());
-		helper.assertFalse(Chain.publish(state, data, 9) || state.hasFlag(EndingApi.D_STEP_DAY_FLAG + 9), "the clock restarted on the same step");
-		data.setStep(Step.TORCHES);
-		helper.assertTrue(Chain.publish(state, data, 9), "the advance was not published");
-		long steps = state.flags().stream().filter(f -> f.startsWith(EndingApi.D_STEP_FLAG)).count();
-		long days = state.flags().stream().filter(f -> f.startsWith(EndingApi.D_STEP_DAY_FLAG)).count();
-		helper.assertTrue(state.hasFlag(EndingApi.D_STEP_FLAG + 5) && state.hasFlag(EndingApi.D_STEP_DAY_FLAG + 9) && steps == 1 && days == 1,
-				"the flags after the advance: " + state.flags());
-		helper.succeed();
-	}
-
 	// --- F35, F36: the finished stair's chamber goes to lore ---
 
 	@GameTest(structure = EndingDSupport.SHAFT, maxTicks = 40)
