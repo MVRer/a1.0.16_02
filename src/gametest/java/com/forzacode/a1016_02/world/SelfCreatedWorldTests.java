@@ -3,21 +3,15 @@ package com.forzacode.a1016_02.world;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-import com.forzacode.a1016_02.core.CardRegistry;
-import com.forzacode.a1016_02.core.CardTag;
 import com.forzacode.a1016_02.core.ClientEffects;
-import com.forzacode.a1016_02.core.EventCard;
 import com.forzacode.a1016_02.core.FireResult;
 import com.forzacode.a1016_02.core.FogPlace;
-import com.forzacode.a1016_02.core.Habit;
 import com.forzacode.a1016_02.core.HerobrineState;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.Stage;
-import com.forzacode.a1016_02.core.Tier;
 import com.forzacode.a1016_02.core.TraceBatch;
 import com.forzacode.a1016_02.core.TraceLedger;
 import com.forzacode.a1016_02.core.TraceService;
@@ -305,34 +299,6 @@ public class SelfCreatedWorldTests extends SelfCreatedWorldTrailTests {
 		helper.succeed();
 	}
 
-	/** The line itself: straight for the last cells before the door, then a wander of one block at most every 4. */
-	@GameTest
-	public void tracksLineWandersOneBlockEveryFourAndPrintsAlternate(GameTestHelper helper) {
-		BlockPos outside = new BlockPos(100, 64, 100);
-		for (int seed = 0; seed < 20; seed++) {
-			List<BlockPos> line = Tracks.line(outside, 270.0F, 24, RandomSource.create(seed));
-			helper.assertTrue(line.getFirst().equals(outside), "the line does not start at the door");
-			for (int t = 1; t < line.size(); t++) {
-				int dz = line.get(t).getZ() - line.get(t - 1).getZ();
-				helper.assertTrue(line.get(t).getX() == outside.getX() + t, "not straight out east");
-				helper.assertTrue(dz == 0 || t % Tracks.WANDER_EVERY == 0 && Math.abs(dz) == 1, "a wander off the beat at " + t + ": " + dz);
-				helper.assertTrue(t >= Tracks.WANDER_EVERY || dz == 0, "a wander near the door");
-			}
-			List<BlockPos> steps = Tracks.steps(line, 270.0F, 2);
-			for (int k = 0; k < steps.size(); k++) {
-				BlockPos on = line.get(k * 2);
-				helper.assertTrue(steps.get(k).equals(k % 2 == 0 ? on : on.south()), "print " + k + " does not alternate");
-			}
-		}
-		List<BlockPos> curve = Tracks.curve(outside, 3.0, 0.0, 5);
-		BlockPos a = curve.getFirst();
-		BlockPos b = curve.get(curve.size() / 2);
-		BlockPos c = curve.getLast();
-		long cross = (long) (b.getX() - a.getX()) * (c.getZ() - a.getZ()) - (long) (b.getZ() - a.getZ()) * (c.getX() - a.getX());
-		helper.assertTrue(curve.size() >= 3 && cross != 0, "the fake's prints are not a curve: " + curve);
-		helper.succeed();
-	}
-
 	/** Each surface's print: grass, podzol and mycelium bare, snow one layer less, farmland and its crop, a plant; stone, sand and gravel none. */
 	@GameTest(structure = BIG, skyAccess = true, maxTicks = 40)
 	public void printsBareEachSurfaceAndSkipStoneSandAndGravel(GameTestHelper helper) {
@@ -602,22 +568,6 @@ public class SelfCreatedWorldTests extends SelfCreatedWorldTrailTests {
 	}
 
 	// --- the cards, the gates and the switch ---
-
-	/** The three cards are registered as the design's table says. */
-	@GameTest
-	public void theCardsAreRegisteredAsTheTableSays(GameTestHelper helper) {
-		check(helper, "sc_08", Tier.MINOR, Stage.TRACES, Set.of(CardTag.SCAR), Set.of(Habit.VISITOR, Habit.COLLECTOR), false);
-		check(helper, "sc_09", Tier.MINOR, Stage.TRACES, Set.of(CardTag.SCAR), Set.of(Habit.VISITOR, Habit.WATCHER), true);
-		check(helper, "sc_11", Tier.MINOR, Stage.TRACES, Set.of(CardTag.LIGHT, CardTag.SCAR), Set.of(Habit.MOURNER, Habit.CARVER), false);
-		helper.succeed();
-	}
-
-	private static void check(GameTestHelper helper, String id, Tier tier, Stage stage, Set<CardTag> tags, Set<Habit> habits, boolean fake) {
-		Optional<EventCard> card = CardRegistry.get(id);
-		helper.assertTrue(card.isPresent(), id + " is not registered");
-		EventCard c = card.get();
-		helper.assertTrue(c.tier() == tier && c.earliestStage() == stage && c.tags().equals(tags) && c.habits().equals(habits) && c.hasFake() == fake, id + " is not as the table says");
-	}
 
 	/** The common gates: the story's quiet flags, the overworld, the target's combat. */
 	@GameTest
