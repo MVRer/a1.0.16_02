@@ -19,7 +19,6 @@ import com.forzacode.a1016_02.core.Stage;
 import com.forzacode.a1016_02.core.TraceLedger;
 import com.forzacode.a1016_02.core.TraceService;
 import com.forzacode.a1016_02.world.gen.Terrain;
-import com.forzacode.a1016_02.world.live.NewScarPlacer;
 import com.forzacode.a1016_02.world.sc2.kit.Answers;
 import com.forzacode.a1016_02.world.sc2.kit.Live;
 import com.forzacode.a1016_02.world.sc2.kit.RaysPlacement;
@@ -140,13 +139,9 @@ public class SelfCreated2PyramidTests {
 		return siting.find(new Siting.Query(chunk, terrain, snapshot(true, Stage.TRACES, config), 99L, RandomSource.create(1L), -64, 320));
 	}
 
+	/** The box's chunks and one round them, each kept by a ticket (all ticketed first, then waited for: made side by side). */
 	private static void loadChunks(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	/**
@@ -182,7 +177,8 @@ public class SelfCreated2PyramidTests {
 		BlockPos o = start.origin();
 		int depth = PyramidShape.pitDepth(size) + 6;
 		BoundingBox rock = new BoundingBox(o.getX() - r, o.getY() - depth, o.getZ() - r, o.getX() + r, o.getY() - 1, o.getZ() + r);
-		loadChunks(level, rock.inflatedBy(PyramidShape.GROUNDS_HALF + r));
+		// The land the pyramid is built in (its box: its grounds' edge) and a chunk round it, the rock within it.
+		loadChunks(level, BoundingBox.encapsulatingBoxes(List.of(rock, shape(level, start).box())).orElseThrow());
 		for (BlockPos pos : BlockPos.betweenClosed(rock.minX(), rock.minY(), rock.minZ(), rock.maxX(), rock.maxY(), rock.maxZ())) {
 			level.setBlock(pos, Blocks.STONE.defaultBlockState(), FLAGS);
 		}
@@ -1141,11 +1137,12 @@ public class SelfCreated2PyramidTests {
 		int water = floor + 18;
 		int r = PyramidShape.halfWidth(0);
 		BoundingBox basin = new BoundingBox(x - r - 8, floor, z - r - 8, x + r + 8, water, z + r + 8);
-		loadChunks(level, basin.inflatedBy(PyramidShape.GROUNDS_HALF + 2));
+		Start start = new Start(new BlockPos(x, floor + 1, z), Direction.EAST, PyramidShape.variant(0, true, false, true), 0x5EAL);
+		// The basin and the land the pyramid is built in (its box: its grounds' edge), and a chunk round them.
+		loadChunks(level, BoundingBox.encapsulatingBoxes(List.of(basin, S16.SEA_KIND.shapes().create(start, Terrains.noise(level)).box())).orElseThrow());
 		for (BlockPos pos : BlockPos.betweenClosed(basin.minX(), ground + 1, basin.minZ(), basin.maxX(), water, basin.maxZ())) {
 			level.setBlock(pos, pos.getY() <= floor ? Blocks.STONE.defaultBlockState() : Blocks.WATER.defaultBlockState(), FLAGS);
 		}
-		Start start = new Start(new BlockPos(x, floor + 1, z), Direction.EAST, PyramidShape.variant(0, true, false, true), 0x5EAL);
 		Live.Result built = Live.place(level, S16.SEA_KIND, start);
 		PyramidShape shape = (PyramidShape) built.shape();
 		helper.assertTrue(!shape.hasPit() && !shape.hasWayIn() && shape.wayIn().isEmpty() && shape.sea(), "the sea form's parts");

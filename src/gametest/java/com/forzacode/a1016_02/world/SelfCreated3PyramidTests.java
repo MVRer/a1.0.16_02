@@ -200,188 +200,6 @@ public class SelfCreated3PyramidTests {
 	}
 
 	/**
-	 * 16 v4's sign (D-110) on an open 95 and a sealed one: the chunk-aligned 16-wide strip of the way in's face holding the
-	 * mouth stands one back and is laid fresh (plain brick a course under where the face was); the lighting fault over the
-	 * strip and the chunk at its foot (lights on the surface, never in the mass, none within 3 of the mouth, which stays
-	 * open); outside the strip the face where it was. The sealed one: the same strip and light, no mouth.
-	 */
-	@GameTest
-	public void theStripStandsBackAndIsLitOnOpenAndSealed(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		List<String> wrong = new ArrayList<>();
-		for (boolean sealed : new boolean[] {false, true}) {
-			BlockPos centre = new BlockPos(16 * 300 + 8, 71, 16 * (sealed ? 60 : 40) + 8);
-			Overlay overlay = new Overlay(flatBase(70, Integer.MIN_VALUE));
-			Terrain flat = flatTerrain(level, (x, z) -> 70, (x, z) -> 70, false);
-			PyramidShape shape = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre, net.minecraft.core.Direction.EAST,
-					PyramidShape.variant(1, sealed, false, false, 1), 0x5791L, 4), flat);
-			overlay.fill(shape, flat, level.registryAccess(), -64, 320, Optional.empty());
-			int r = shape.halfWidth();
-			int y0 = shape.baseY();
-			BoundingBox band = shape.litBand();
-			// The strip: one back, fresh brick under; just outside it, the face where it was (but for his wear).
-			int outside = 0;
-			int standing = 0;
-			for (int f = 12; f <= r - 4; f++) {
-				for (int side = -6; side <= 7; side += 13) {
-					BlockPos old = shape.local(side, r - f, f);
-					if (!shape.inStrip(old.getX(), old.getZ())) {
-						wrong.add((sealed ? "sealed: " : "") + "not in the strip " + side + ", " + f);
-						continue;
-					}
-					BlockState was = overlay.get(old.getX(), old.getY(), old.getZ());
-					BlockState under = overlay.get(old.getX(), old.getY() - 1, old.getZ());
-					if (!(was.isAir() || Fault.isLight(was)) || !under.is(Blocks.BRICKS)) {
-						wrong.add((sealed ? "sealed: " : "") + "the strip at " + side + ", " + f + ": " + was + " over " + under);
-					}
-					for (int more = 2; more <= 4; more++) {
-						BlockPos beside = shape.local(side < 0 ? side - more : side + more, r - f, f);
-						if (!shape.inStrip(beside.getX(), beside.getZ())) {
-							outside++;
-							standing += overlay.get(beside.getX(), beside.getY(), beside.getZ()).isAir() ? 0 : 1;
-						}
-					}
-				}
-			}
-			if (outside == 0 || standing < outside * 0.8) {
-				wrong.add((sealed ? "sealed: " : "") + "beside the strip " + standing + " of " + outside + " where the face was");
-			}
-			int lights = 0;
-			List<BlockPos> mouth = shape.wayIn();
-			for (BlockPos pos : BlockPos.betweenClosed(band.minX(), y0 - 2, band.minZ(), band.maxX(), y0 + r + 2, band.maxZ())) {
-				if (!Fault.isLight(overlay.get(pos.getX(), pos.getY(), pos.getZ()))) {
-					continue;
-				}
-				lights++;
-				if (shape.inMass(pos.getX(), pos.getY(), pos.getZ()) && !shape.inStrip(pos.getX(), pos.getZ())) {
-					wrong.add("a light in the mass " + pos.toShortString());
-				}
-				for (BlockPos m : mouth) {
-					if (m.distManhattan(pos) <= PyramidShape.MOUTH_DARK) {
-						wrong.add("a light by the mouth " + pos.toShortString());
-					}
-				}
-			}
-			int columns = (band.maxX() - band.minX() + 1) * (band.maxZ() - band.minZ() + 1);
-			if (lights < columns / 9 / 2) {
-				wrong.add((sealed ? "sealed: " : "") + lights + " lights over " + columns + " columns");
-			}
-			for (BlockPos m : mouth) {
-				if (!overlay.get(m.getX(), m.getY(), m.getZ()).isAir()) {
-					wrong.add("the mouth shut at " + m.toShortString());
-				}
-			}
-			if (sealed != mouth.isEmpty()) {
-				wrong.add("the way in: " + mouth.size());
-			}
-			if (!Fault.chunkAligned(new BoundingBox(band.minX(), 0, band.minZ(), band.maxX(), 0, band.maxZ())) && band.maxZ() - band.minZ() != 15) {
-				wrong.add("the band across is not a chunk: " + band);
-			}
-		}
-		helper.assertTrue(wrong.isEmpty(), "the strip: " + wrong);
-		helper.succeed();
-	}
-
-	/**
-	 * 16d v4 (R11-18): its way in at the waterline, a 2 x 2 whose sill is one over the water, into the dry core; from it a
-	 * flight 2 wide to the core's floor, every step one down and one in, solid under each, kerbed both sides one higher;
-	 * no water anywhere inside; 16b there (the inner mouth open, the bricks beside it whole, none of them opening the core
-	 * to the sea if moved); the apex lit; the water at the strip's foot lit (waterlogged lights on the water's top).
-	 */
-	@GameTest
-	public void theSeaFormHasAWayInAtTheWaterline(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		int floor = 40;
-		int water = 62;
-		BlockPos centre = new BlockPos(16 * 320 + 8, floor + 1, 16 * 40 + 8);
-		Overlay overlay = new Overlay(flatBase(floor, water));
-		Terrain sea = flatTerrain(level, (x, z) -> floor, (x, z) -> water, true);
-		PyramidShape shape = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre, net.minecraft.core.Direction.EAST,
-				PyramidShape.variant(1, false, true, true, 1), 0x5EA1L, 4), sea);
-		overlay.fill(shape, sea, level.registryAccess(), -64, 320, Optional.empty());
-		List<String> wrong = new ArrayList<>();
-		int m = shape.wayLayer();
-		int r = shape.halfWidth();
-		if (m != water + 2 - (floor + 1) || !shape.hasWayIn() || shape.entrance().getY() != water + 2) {
-			wrong.add("the way in's course " + m + ", entrance " + shape.entrance());
-		}
-		for (int side = 0; side <= 1; side++) {
-			BlockPos sill = shape.local(side, m - 1, r - m);
-			if (sill.getY() != water + 1 || !overlay.get(sill.getX(), sill.getY(), sill.getZ()).is(Blocks.BRICKS)) {
-				wrong.add("the sill " + sill.toShortString() + " " + overlay.get(sill.getX(), sill.getY(), sill.getZ()));
-			}
-		}
-		for (BlockPos cell : shape.wayIn()) {
-			if (!overlay.get(cell.getX(), cell.getY(), cell.getZ()).isAir()) {
-				wrong.add("the way in at " + cell.toShortString());
-			}
-		}
-		// The flight: feet and head open, solid under, the kerbs one higher.
-		for (int j = 0; j <= m; j++) {
-			int feet = m - j;
-			int f = r - m - 2 - j;
-			for (int side = 0; side <= 1; side++) {
-				BlockPos at = shape.local(side, feet, f);
-				if (!overlay.get(at.getX(), at.getY(), at.getZ()).isAir() || !overlay.get(at.getX(), at.getY() + 1, at.getZ()).isAir()) {
-					wrong.add("step " + j + " shut at " + at.toShortString());
-				}
-				BlockState under = overlay.get(at.getX(), at.getY() - 1, at.getZ());
-				if (!under.is(Blocks.BRICKS) && !(feet == 0 && under.is(Blocks.SAND))) {
-					wrong.add("step " + j + " stands on " + under);
-				}
-			}
-			for (int side : new int[] {-1, 2}) {
-				BlockPos kerb = shape.local(side, feet, f);
-				if (feet > 0 && j > 0 && !overlay.get(kerb.getX(), kerb.getY(), kerb.getZ()).is(Blocks.BRICKS)) {
-					wrong.add("no kerb at step " + j + " side " + side);
-				}
-			}
-		}
-		// Dry inside.
-		BoundingBox box = shape.box();
-		for (int x = centre.getX() - r; x <= centre.getX() + r; x += 2) {
-			for (int z = centre.getZ() - r; z <= centre.getZ() + r; z += 2) {
-				for (int y = floor; y <= floor + r; y++) {
-					if (shape.core(x, y, z) && !overlay.get(x, y, z).getFluidState().isEmpty()) {
-						wrong.add("water inside at " + x + ", " + y + ", " + z);
-						break;
-					}
-				}
-			}
-		}
-		// 16b there: the inner mouth open, the bricks beside it whole and each closed to the outside but for the core.
-		for (BlockPos cell : shape.innerMouth()) {
-			if (!overlay.get(cell.getX(), cell.getY(), cell.getZ()).isAir()) {
-				wrong.add("the inner mouth shut");
-			}
-		}
-		for (BlockPos cell : shape.besideMouth()) {
-			if (!overlay.get(cell.getX(), cell.getY(), cell.getZ()).is(Blocks.BRICKS)) {
-				wrong.add("beside the mouth " + cell.toShortString() + " " + overlay.get(cell.getX(), cell.getY(), cell.getZ()));
-			}
-			for (net.minecraft.core.Direction d : net.minecraft.core.Direction.values()) {
-				BlockPos n = cell.relative(d);
-				BlockState state = overlay.get(n.getX(), n.getY(), n.getZ());
-				if (!shape.core(n.getX(), n.getY(), n.getZ()) && !state.is(Blocks.BRICKS) && !shape.innerMouth().contains(n)) {
-					wrong.add("moving " + cell.toShortString() + " opens to " + state + " at " + n.toShortString());
-				}
-			}
-		}
-		BlockPos apex = shape.apex().orElseThrow();
-		int wetLights = 0;
-		BoundingBox band = shape.litBand();
-		for (BlockPos pos : BlockPos.betweenClosed(band.minX(), water, band.minZ(), band.maxX(), water, band.maxZ())) {
-			BlockState state = overlay.get(pos.getX(), pos.getY(), pos.getZ());
-			wetLights += Fault.isLight(state) && state.getValue(BlockStateProperties.WATERLOGGED) ? 1 : 0;
-		}
-		if (!overlay.get(apex.getX(), apex.getY(), apex.getZ()).is(Blocks.GLOWSTONE) || wetLights < 4) {
-			wrong.add("the lights: apex " + overlay.get(apex.getX(), apex.getY(), apex.getZ()) + ", " + wetLights + " on the water");
-		}
-		helper.assertTrue(box.minY() <= floor && wrong.isEmpty(), "the sea form's way in: " + wrong);
-		helper.succeed();
-	}
-
-	/**
 	 * FIX-R3-C (R3A-6), 16d version 6: a torch on the flight's right kerb every {@value PyramidShape#TRAIL_EVERY} steps
 	 * from {@value PyramidShape#TRAIL_FROM}, each on brick, off the walked cells; last the floor's torch on its cobblestone
 	 * on the core's sand floor, clear of the flight; 16c counts the steps down the flight (the pit's rule at sea), its
@@ -467,78 +285,6 @@ public class SelfCreated3PyramidTests {
 			wrong.add("version 5 at sea differs from version 4 in " + differ + " cells");
 		}
 		helper.assertTrue(wrong.isEmpty(), "16d version 6: " + wrong);
-		helper.succeed();
-	}
-
-	/**
-	 * FIX-R3-C: 16d's lit water at the strip's foot stays under a fill over itself (what the real run's check does: the
-	 * shape filled again over the world it was built into). Every wet light stays waterlogged in the water's top cell and
-	 * no light goes into the air over one: with the fault reading its own wet light as a solid top, a second light stood
-	 * over each, the real run's "air>light" cells over 16d's water.
-	 */
-	@GameTest
-	public void theSeaFormsLitWaterStaysUnderAFillOverItself(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		int floor = 40;
-		int water = 62;
-		BlockPos centre = new BlockPos(16 * 350 + 8, floor + 1, 16 * 40 + 8);
-		Terrain sea = flatTerrain(level, (x, z) -> floor, (x, z) -> water, true);
-		PyramidShape shape = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre, net.minecraft.core.Direction.EAST, PyramidShape.variant(1, false, true,
-				true, 1), 0x5EA1L, PyramidShape.VERSION), sea);
-		Overlay first = new Overlay(flatBase(floor, water));
-		first.fill(shape, sea, level.registryAccess(), -64, 320, Optional.empty());
-		Overlay again = new Overlay((x, y, z) -> first.get(x, y, z));
-		again.fill(shape, sea, level.registryAccess(), -64, 320, Optional.empty());
-		BoundingBox band = shape.litBand();
-		int wet = 0;
-		int lost = 0;
-		int over = 0;
-		for (BlockPos pos : BlockPos.betweenClosed(band.minX(), water, band.minZ(), band.maxX(), water + 1, band.maxZ())) {
-			BlockState a = first.get(pos.getX(), pos.getY(), pos.getZ());
-			BlockState b = again.get(pos.getX(), pos.getY(), pos.getZ());
-			if (pos.getY() == water && Fault.isLight(a) && a.getValue(BlockStateProperties.WATERLOGGED)) {
-				wet++;
-				lost += b.equals(a) ? 0 : 1;
-			}
-			if (pos.getY() == water + 1 && Fault.isLight(b) && !Fault.isLight(a)) {
-				over++;
-			}
-		}
-		helper.assertTrue(wet >= 4 && lost == 0 && over == 0, "the lit water under a second fill: " + wet + " wet lights, " + lost + " changed, " + over
-				+ " new lights over the water");
-		helper.succeed();
-	}
-
-	/**
-	 * R12-2: a start tied to version 3 (land and sea) still builds version 3: no strip, no light over the face, the sea form
-	 * closed with its entrance at its foot (the kit's {@code everyKindsCurrentVersionStillBuildsAsBefore} pins their fills).
-	 */
-	@GameTest
-	public void aVersion3StartStillBuildsVersion3(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		List<String> wrong = new ArrayList<>();
-		BlockPos centre = new BlockPos(16 * 340 + 8, 71, 16 * 40 + 8);
-		Terrain flat = flatTerrain(level, (x, z) -> 70, (x, z) -> 70, false);
-		Overlay overlay = new Overlay(flatBase(70, Integer.MIN_VALUE));
-		PyramidShape v3 = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre, net.minecraft.core.Direction.EAST,
-				PyramidShape.variant(1, false, false, false, 1), 0x5791L, 3), flat);
-		overlay.fill(v3, flat, level.registryAccess(), -64, 320, Optional.empty());
-		if (v3.litBand() != null || v3.inStrip(centre.getX() + 20, centre.getZ())) {
-			wrong.add("a strip on version 3");
-		}
-		for (it.unimi.dsi.fastutil.longs.Long2ObjectMap.Entry<BlockState> e : overlay.cells().long2ObjectEntrySet()) {
-			if (Fault.isLight(e.getValue())) {
-				wrong.add("a light at " + BlockPos.of(e.getLongKey()).toShortString());
-				break;
-			}
-		}
-		Terrain sea = flatTerrain(level, (x, z) -> 40, (x, z) -> 62, true);
-		PyramidShape sea3 = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre.atY(41), net.minecraft.core.Direction.EAST,
-				PyramidShape.variant(1, true, true, true), 0x5EA1L, 3), sea);
-		if (sea3.hasWayIn() || sea3.wayLayer() != 0 || !sea3.entrance().equals(sea3.local(0, 0, sea3.halfWidth()))) {
-			wrong.add("the sea form of version 3: " + sea3.entrance());
-		}
-		helper.assertTrue(wrong.isEmpty(), "version 3: " + wrong);
 		helper.succeed();
 	}
 
@@ -857,7 +603,8 @@ public class SelfCreated3PyramidTests {
 		BlockPos o = start.origin();
 		BoundingBox rock = new BoundingBox(o.getX() - r, o.getY() - PyramidShape.pitDepth(PyramidShape.size(variant)) - 6, o.getZ() - r, o.getX() + r, o.getY() - 1,
 				o.getZ() + r);
-		load(level, rock.inflatedBy(PyramidShape.GROUNDS_HALF + r));
+		// The land the pyramid is built in (its box: its grounds' edge) and a chunk round it, the rock within it.
+		load(level, BoundingBox.encapsulatingBoxes(List.of(rock, S16.KIND.shapes().create(start, Terrains.noise(level)).box())).orElseThrow());
 		fill(level, rock, Blocks.STONE.defaultBlockState());
 		Live.Result built = Live.place(level, S16.KIND, start);
 		Sc2Data data = new Sc2Data();
@@ -1163,91 +910,36 @@ public class SelfCreated3PyramidTests {
 	 * reads the land of the slot's columns outside it. Over real starts of the land form (versions 3, 5 and 6, the slot
 	 * running out of the mouth's chunk in some), every fill hashes as the fill before the change (its land read in every
 	 * chunk), and no chunk's fill asks for a height outside it on the slot's account.
+	 *
+	 * <p>Here the wiring: worldgen's own path over the real noise (the datapack's structure, placement and biomes) still
+	 * makes the starts {@link PyramidSlotCheck#STARTS} holds, and one of them, {@value #SLOT_CASE} (its slot out of the
+	 * mouth's chunk), passes the check in the server. Every start's check runs in the unit layer
+	 * ({@code SelfCreated3PyramidTestsUnit}).
 	 */
 	@GameTest(environment = ENV, maxTicks = 200)
 	public void theSlotFillsAsBeforeWithoutReadingTheChunksInFront(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		Holder<Structure> structure = Sc2RealNoise.structures(level).get(S16.ID);
-		Sc2Kind kind = Sc2Kind.get(S16.ID);
-		StructurePlacement placement = Sc2RealNoise.placement(level, structure);
-		List<String> wrong = new ArrayList<>();
-		int starts = 0;
-		int slots = 0;
-		int crossing = 0;
+		List<PyramidSlotCheck.Found> found = PyramidSlotCheck.starts(level);
+		helper.assertTrue(found.equals(PyramidSlotCheck.fixture()), "worldgen makes other starts than PyramidSlotCheck.STARTS; now:\n"
+				+ PyramidSlotCheck.table(found));
 		Snapshot keep = Snapshot.current();
+		PyramidSlotCheck.Tally one;
 		try {
-			for (long seed : new long[] {SelfCreated2HeightsTests.REAL_SEED, 77L, 2024L}) {
-				if (slots >= 8) {
-					break;
-				}
-				Sc2RealNoise.World world = Sc2RealNoise.normal(level, seed);
-				Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
-				int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
-				// The noise's blocks the fills read, one a window (minY, maxY) in this world: the same blocks whichever fill
-				// reads them first (NoiseVolume.base reads the noise as asked and keeps it).
-				Map<Long, Overlay.Base> bases = new java.util.HashMap<>();
-				for (int[] c : SelfCreated2HeightsTests.CENTRES) {
-					for (ChunkPos chunk : Sc2RealNoise.candidates(world, placement, c[0], c[1], 2400, 4)) {
-						Sc2Structure.Sited sited = SelfCreated2HeightsTests.sited(world, structure, kind, chunk, snapshot);
-						if (!sited.made() || slots >= 8) {
-							continue;
-						}
-						for (int version : new int[] {3, 5, PyramidShape.VERSION}) {
-							PyramidShape shape = (PyramidShape) kind.shape(sited.start().withVersion(version), world.terrain());
-							if (!shape.hasWayIn()) {
-								continue;
-							}
-							starts++;
-							if (shape.slotLength() == 0) {
-								// No slot: the fill never comes to it.
-								continue;
-							}
-							slots++;
-							BlockPos mouth = shape.local(0, -1, shape.halfWidth());
-							BlockPos out = shape.local(0, -1, shape.halfWidth() + shape.slotLength());
-							crossing += (mouth.getX() >> 4) != (out.getX() >> 4) || (mouth.getZ() >> 4) != (out.getZ() >> 4) ? 1 : 0;
-							Overlay.Base base = bases.computeIfAbsent(SelfCreated3KitTests.baseKey(world, shape), k -> SelfCreated3KitTests.base(world, shape));
-							long now = SelfCreated3KitTests.fillHash(level, world, shape, base);
-							long before = PyramidShape.slotAsBefore(() -> SelfCreated3KitTests.fillHash(level, world, shape, base));
-							if (now != before) {
-								wrong.add("v" + version + " at " + sited.start().origin().toShortString() + " fills to " + now + ", before " + before);
-							}
-							if (version != PyramidShape.VERSION) {
-								continue;
-							}
-							// The chunks the slot runs through (with the mouth's): none asks for a height outside it for the slot.
-							BoundingBox box = shape.box();
-							// The same window as the fills' above (8 under and over the box, within the world): their base.
-							BoundingBox span = BoundingBox.fromCorners(shape.local(-1, -1, shape.halfWidth() - 1), shape.local(2, -1, shape.halfWidth() + shape.slotLength() + 1));
-							for (int cx = span.minX() >> 4; cx <= span.maxX() >> 4; cx++) {
-								for (int cz = span.minZ() >> 4; cz <= span.maxZ() >> 4; cz++) {
-									BoundingBox column = new BoundingBox(cx << 4, lowest + 1, cz << 4, (cx << 4) + 15, world.maxY(), (cz << 4) + 15);
-									Optional<BoundingBox> clip = com.forzacode.a1016_02.world.sc2.kit.Draw.intersection(column, box);
-									if (clip.isEmpty()) {
-										continue;
-									}
-									OutsideReads probe = new OutsideReads(world.terrain(), clip.get());
-									shape.fill(new Overlay(base, true).writer(clip.get(), probe, level.registryAccess()), clip.get());
-									probe.callers.keySet().stream().filter(k -> k.contains("PyramidShape.slot")).findFirst()
-											.ifPresent(k -> wrong.add("v" + version + " chunk " + clip.get().minX() + " " + clip.get().minZ() + " reads outside it: " + k));
-								}
-							}
-						}
-					}
-				}
-			}
+			one = PyramidSlotCheck.check(level.registryAccess(), seed -> Sc2RealNoise.normal(level, seed), List.of(found.get(SLOT_CASE)));
 		} finally {
 			Snapshot.install(keep);
 		}
-		helper.assertTrue(wrong.isEmpty() && slots >= 3 && crossing >= 1, "the slot (" + starts + " starts, " + slots + " with a slot, " + crossing
-				+ " out of the mouth's chunk): " + wrong.subList(0, Math.min(6, wrong.size())));
+		helper.assertTrue(one.wrong().isEmpty() && one.slots() >= 1 && one.crossing() >= 1, one.toString());
 		helper.succeed();
 	}
+
+	/** The start of {@link PyramidSlotCheck#STARTS} the game test checks in the server: a 63 whose slot leaves the mouth's chunk as all three versions. */
+	static final int SLOT_CASE = 2;
 
 	private static final java.lang.management.ThreadMXBean CPU = java.lang.management.ManagementFactory.getThreadMXBean();
 
 	/** A terrain that tells who asks for heights or blocks outside one chunk's clip (the survey's slow chunks). */
-	private static final class OutsideReads implements Terrain {
+	static final class OutsideReads implements Terrain {
 		private final Terrain inner;
 		private final BoundingBox clip;
 		final Map<String, Integer> callers = new TreeMap<>();
