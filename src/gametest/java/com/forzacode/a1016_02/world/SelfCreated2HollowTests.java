@@ -69,7 +69,11 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ImposterProtoChunk;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -107,7 +111,35 @@ public class SelfCreated2HollowTests {
 	private static final ResourceKey<StructureSet> SET_KEY = ResourceKey.create(Registries.STRUCTURE_SET, A1016_02.id("world/s18"));
 	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | 512;
 	/** The seed of the real noise the real mountain is read from (the same as the sting's tests: stony and jagged peaks near). */
-	private static final long REAL_SEED = -4180345853331630785L;
+	static final long REAL_SEED = -4180345853331630785L;
+	/**
+	 * The first start the search over {@link #REAL_SEED} finds ({@code searchRealStarts}): what the unit layer's search
+	 * finds (SelfCreated2HollowTestsUnit) and what {@link #realStartsAreTheUnitLayersStarts} finds in a real world.
+	 */
+	static final ChunkPos REAL_FIRST_CHUNK = new ChunkPos(54, -69);
+	static final Start REAL_FIRST = new Start(new BlockPos(872, 83, -1096), Direction.WEST, 10868061, 6929946061596301178L);
+
+	/**
+	 * The kind's biomes as its tag's file lists them ({@code data/a1016_02/tags/worldgen/biome/world/s18.json}, plain ids):
+	 * the unit layer's stand-in for the tag (it binds no data pack tags); {@link #realStartsAreTheUnitLayersStarts} checks
+	 * it is the tag the server binds.
+	 */
+	static java.util.function.Predicate<Holder<Biome>> tagged() {
+		Set<ResourceKey<Biome>> keys = new HashSet<>();
+		try (java.io.Reader in = new java.io.InputStreamReader(SelfCreated2HollowTests.class.getResourceAsStream("/data/a1016_02/tags/worldgen/biome/world/s18.json"),
+				java.nio.charset.StandardCharsets.UTF_8)) {
+			for (com.google.gson.JsonElement value : com.google.gson.JsonParser.parseReader(in).getAsJsonObject().getAsJsonArray("values")) {
+				String id = value.getAsString();
+				if (id.startsWith("#")) {
+					throw new IllegalStateException("a nested tag in the s18 biomes: " + id);
+				}
+				keys.add(ResourceKey.create(Registries.BIOME, net.minecraft.resources.Identifier.parse(id)));
+			}
+		} catch (java.io.IOException e) {
+			throw new IllegalStateException(e);
+		}
+		return biome -> biome.unwrapKey().map(keys::contains).orElse(false);
+	}
 
 	// --- helpers ---
 
@@ -193,24 +225,60 @@ public class SelfCreated2HollowTests {
 	static Hill hill(ServerLevel level, int x, int z, Direction facing, int height, int radius, int back, boolean cliff) {
 		int foot = Terrains.noise(level).ground(x, z);
 		int reach = HollowShape.EXTENT + 8;
-		loadChunks(level, new BoundingBox(x - reach, foot, z - reach, x + reach, foot + height, z + reach));
+		int span = radius + back;
+		IntBinaryOperator top = (ax, az) -> foot + mountain(ax - x, az - z, facing, height, radius, back, cliff);
+		raise(level, new BoundingBox(x - span, foot, z - span, x + span, foot, z + span), top, (ax, y, az) -> {
+			int fromTop = top.applyAsInt(ax, az) - y;
+			return fromTop == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : fromTop <= 3 ? Blocks.DIRT.defaultBlockState()
+					: Math.floorMod((ax - x) * 7 + y * 3 + (az - z) * 5, 97) == 0 ? Blocks.GRANITE.defaultBlockState() : Blocks.STONE.defaultBlockState();
+		}, () -> loadChunks(level, new BoundingBox(x - reach, foot, z - reach, x + reach, foot + height, z + reach)));
+		return new Hill(new BlockPos(x, foot, z), foot, top);
+	}
+
+	/** What raised land is made of, cell by cell. */
+	interface Fill {
+		BlockState at(int x, int y, int z);
+	}
+
+	/**
+	 * Raises land of the test's own over the columns of {@code columns} (its x and z; its minY the land's bottom): in each,
+	 * the cells over the bottom up to {@code top} (none where top is not over it), each {@code fill}'s; then {@code load}
+	 * loads the chunks round it. A chunk not generated yet gets its blocks while it is still being generated (status
+	 * features, before any light), so vanilla lights it once, from scratch, when {@code load} makes it whole, as it lights
+	 * any generated land; the same blocks set in a lit chunk cost a light update each (a mountain is a million blocks, and
+	 * its light was most of what its tests cost). A chunk already lit (or being lit) gets them after {@code load}, block by
+	 * block, as before.
+	 */
+	static void raise(ServerLevel level, BoundingBox columns, IntBinaryOperator top, Fill fill, Runnable load) {
+		int bottom = columns.minY();
+		List<ChunkPos> lit = new ArrayList<>();
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-		for (int dx = -radius - back; dx <= radius + back; dx++) {
-			for (int dz = -radius - back; dz <= radius + back; dz++) {
-				int h = mountain(dx, dz, facing, height, radius, back, cliff);
-				if (h <= 0) {
+		for (int cx = columns.minX() >> 4; cx <= columns.maxX() >> 4; cx++) {
+			for (int cz = columns.minZ() >> 4; cz <= columns.maxZ() >> 4; cz++) {
+				ChunkAccess chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FEATURES, true);
+				if (!(chunk instanceof ProtoChunk) || chunk instanceof ImposterProtoChunk || chunk.getPersistedStatus().isOrAfter(ChunkStatus.INITIALIZE_LIGHT)) {
+					lit.add(new ChunkPos(cx, cz));
 					continue;
 				}
-				for (int y = foot + 1; y <= foot + h; y++) {
-					int fromTop = foot + h - y;
-					BlockState state = fromTop == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : fromTop <= 3 ? Blocks.DIRT.defaultBlockState()
-							: Math.floorMod(dx * 7 + y * 3 + dz * 5, 97) == 0 ? Blocks.GRANITE.defaultBlockState() : Blocks.STONE.defaultBlockState();
-					level.setBlock(at.set(x + dx, y, z + dz), state, FLAGS);
+				raiseIn(new ChunkPos(cx, cz), columns, top, fill, (pos, state) -> chunk.setBlockState(pos, state, 0), at);
+			}
+		}
+		load.run();
+		for (ChunkPos chunk : lit) {
+			raiseIn(chunk, columns, top, fill, (pos, state) -> level.setBlock(pos, state, FLAGS), at);
+		}
+	}
+
+	private static void raiseIn(ChunkPos chunk, BoundingBox columns, IntBinaryOperator top, Fill fill, java.util.function.BiConsumer<BlockPos, BlockState> set,
+			BlockPos.MutableBlockPos at) {
+		for (int x = Math.max(columns.minX(), chunk.getMinBlockX()); x <= Math.min(columns.maxX(), chunk.getMaxBlockX()); x++) {
+			for (int z = Math.max(columns.minZ(), chunk.getMinBlockZ()); z <= Math.min(columns.maxZ(), chunk.getMaxBlockZ()); z++) {
+				int t = top.applyAsInt(x, z);
+				for (int y = columns.minY() + 1; y <= t; y++) {
+					set.accept(at.set(x, y, z), fill.at(x, y, z));
 				}
 			}
 		}
-		IntBinaryOperator top = (ax, az) -> foot + mountain(ax - x, az - z, facing, height, radius, back, cliff);
-		return new Hill(new BlockPos(x, foot, z), foot, top);
 	}
 
 	/** The start for a hill: the floor two over its foot, as siting would put it on flat land round a mountain. */
@@ -728,23 +796,19 @@ public class SelfCreated2HollowTests {
 	}
 
 	/**
-	 * R12-5: a start's shape read from fewer points of the land is the same shape as read from every point: over the real
-	 * noise's starts and the test's own mountain (the box, the square and its stems, the way in, the opening and its landing,
-	 * the extra, every column's inside), from fewer reads; a start loaded again over the same noise is not built again.
+	 * R12-5: a start's shape read from fewer points of the land is the same shape as read from every point, on the test's
+	 * own mountain in the world (the box, the square and its stems, the way in, the opening and its landing, the extra,
+	 * every column's inside), from fewer reads. The real noise's starts, and a start loaded again over the same noise not
+	 * built again: SelfCreated2HollowTestsUnit.aShapeReadFromFewerPointsIsTheSameShapeOverTheRealNoise.
 	 */
 	@GameTest(maxTicks = 2400)
 	public void aShapeReadFromFewerPointsIsTheSameShape(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		RealStarts real = realStarts(level);
-		helper.assertTrue(!real.starts().isEmpty(), "no start in the real mountains");
 		Hill hill = hill(level, 249_808, -249_008, Direction.NORTH, 84, 86, 14, true);
 		List<String> wrong = new ArrayList<>();
 		long fewer = 0;
 		long every = 0;
 		List<Object[]> cases = new ArrayList<>();
-		for (Start start : real.starts()) {
-			cases.add(new Object[] {start.withVersion(2), real.terrain()});
-		}
 		cases.add(new Object[] {start(hill, Direction.NORTH, true, 0x18A05L), Live.terrain(level)});
 		for (Object[] c : cases) {
 			Start start = (Start) c[0];
@@ -772,11 +836,8 @@ public class SelfCreated2HollowTests {
 			helper.assertTrue(a.samples() < b.samples(), at + ": read " + a.samples() + " of " + b.samples());
 		}
 		helper.assertTrue(wrong.isEmpty(), "read from fewer points: " + wrong);
-		Start start = real.starts().getFirst();
-		helper.assertTrue(HollowSiting.create(start, real.terrain()) == HollowSiting.create(S18.KIND.resolve(start), real.terrain()),
-				"a start loaded again over the same noise was built again");
-		System.out.println(String.format(Locale.ROOT, "[a1016] s18 reads: %d of %d points (%.0f %%) over %d shapes", fewer, every, 100.0 * fewer / every,
-				cases.size()));
+		System.out.println(String.format(Locale.ROOT, "[a1016] s18 reads (test mountain): %d of %d points (%.0f %%) over %d shapes", fewer, every,
+				100.0 * fewer / every, cases.size()));
 		helper.succeed();
 	}
 
@@ -1075,59 +1136,26 @@ public class SelfCreated2HollowTests {
 	}
 
 	/**
-	 * Over the real noise's mountains siting finds starts; for each, every taken cell stays under the land's own top by
-	 * the shell (at least 3 over it, and 5 or more but in one column in 200 or fewer: where a cave of the noise opens the
-	 * land into a pit over it; the land within 3 to the side over its top: so 3 to a steep side; the seal's 2 on top of
-	 * that), the way in runs through rock to land at the floor's height, and the box stays in the world. Prints how long a
-	 * start took (the 81 samples and the shape).
+	 * The real noise's checks run in the unit layer (SelfCreated2HollowTestsUnit: the shell over the real mountains, a shape
+	 * read from fewer points, the search's starts) over the noise made from the vanilla registries and the tag's file; this
+	 * checks that wiring in a real world: the level's height is the unit layer's, the tag the server binds holds exactly the
+	 * file's biomes, and siting over the server's own registries, through the real tag, finds the pinned first start in its
+	 * chunk.
 	 */
-	@GameTest(maxTicks = 2400)
-	public void onTheRealNoiseItsMountainsKeepTheirShell(GameTestHelper helper) {
+	@GameTest
+	public void realStartsAreTheUnitLayersStarts(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		RealStarts real = realStarts(level);
-		helper.assertTrue(!real.starts().isEmpty(), "no start in the real mountains after " + real.asked() + " chunks");
-		Terrain terrain = real.terrain();
-		List<String> wrong = new ArrayList<>();
-		int thinnest = Integer.MAX_VALUE;
-		int thin = 0;
-		int all = 0;
-		for (Start start : real.starts()) {
-			HollowShape shape = new HollowShape(start, terrain);
-			helper.assertTrue(shape.valid() && HollowSiting.withinHeight(shape.box(), level.getMinY(), level.getMaxY()), "the start: " + start);
-			BoundingBox box = shape.box();
-			int checked = 0;
-			for (int x = box.minX(); x <= box.maxX(); x += 3) {
-				for (int z = box.minZ(); z <= box.maxZ(); z += 3) {
-					long range = shape.column(x, z);
-					if (range == Seal.NONE) {
-						continue;
-					}
-					checked++;
-					int hi = Seal.hi(range);
-					int over = terrain.ground(x, z) - hi;
-					thinnest = Math.min(thinnest, over);
-					thin += over < 5 ? 1 : 0;
-					all++;
-					if (over < 3 && wrong.size() < 10) {
-						wrong.add(start.origin().toShortString() + ": " + over + " over it at " + x + " " + z);
-					}
-					for (int dx = -3; dx <= 3; dx += 3) {
-						for (int dz = -3; dz <= 3; dz += 3) {
-							if ((dx != 0 || dz != 0) && terrain.ground(x + dx, z + dz) <= hi && wrong.size() < 10) {
-								wrong.add(start.origin().toShortString() + ": the side at " + (x + dx) + " " + (z + dz) + " under the top " + hi);
-							}
-						}
-					}
-				}
+		helper.assertTrue(level.getMinY() == -64 && level.getMaxY() == 319, "the level's height: " + level.getMinY() + " to " + level.getMaxY());
+		java.util.function.Predicate<Holder<Biome>> tagged = tagged();
+		List<String> differ = new ArrayList<>();
+		level.registryAccess().lookupOrThrow(Registries.BIOME).listElements().forEach(biome -> {
+			if (biome.is(HollowSiting.BIOMES) != tagged.test(biome)) {
+				differ.add(biome.key().identifier().toString());
 			}
-			helper.assertTrue(checked > 100, "only " + checked + " columns taken at " + start.origin().toShortString());
-			BlockPos mouth = shape.entrance();
-			helper.assertTrue(terrain.ground(mouth.getX(), mouth.getZ()) >= start.origin().getY() + 2 + HollowShape.LINTEL, "the mouth has no rock over it");
-		}
-		helper.assertTrue(wrong.isEmpty(), "the shell over the real noise: " + wrong);
-		helper.assertTrue(thin * 200 <= all, thin + " of " + all + " columns under 5 of rock");
-		System.out.println(String.format(Locale.ROOT, "[a1016] s18 on the real noise: %d starts in %d chunks, a start took %s ms, the thinnest rock over it %d, "
-				+ "%d of %d columns under 5", real.starts().size(), real.asked(), real.millis(), thinnest, thin, all));
+		});
+		helper.assertTrue(differ.isEmpty(), "the tag and its file differ: " + differ);
+		Optional<Start> found = find(REAL_FIRST_CHUNK, realTerrain(level), new Sc18Config(), level.getMinY(), level.getMaxY());
+		helper.assertTrue(found.isPresent() && found.get().equals(REAL_FIRST), "the first real start: " + found + ", pinned " + REAL_FIRST);
 		helper.succeed();
 	}
 

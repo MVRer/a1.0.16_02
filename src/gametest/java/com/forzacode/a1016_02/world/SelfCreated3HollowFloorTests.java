@@ -464,22 +464,23 @@ public class SelfCreated3HollowFloorTests {
 	 * {@code per} eastward, at most {@code rise} (stone under grass), {@code half} each way. Returns the flat's top.
 	 */
 	private static int slope(ServerLevel level, int cx, int cz, int half, int per, int rise) {
-		for (int x = (cx - half - 16) >> 4; x <= (cx + half + 16) >> 4; x++) {
-			for (int z = (cz - half - 16) >> 4; z <= (cz + half + 16) >> 4; z++) {
-				level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new ChunkPos(x, z), 0);
-				level.getChunk(x, z);
-			}
-		}
-		int base = Edges.top(level, cx, cz);
-		int flags = net.minecraft.world.level.block.Block.UPDATE_CLIENTS | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE | 512;
-		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-		for (int x = cx - half; x <= cx + half; x++) {
-			int h = Math.clamp((x - (cx - half / 2)) / per, 0, rise);
-			for (int z = cz - half; z <= cz + half; z++) {
-				for (int y = base + 1; y <= base + h; y++) {
-					level.setBlock(at.set(x, y, z), y == base + h ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.STONE.defaultBlockState(), flags);
-				}
-			}
+		// The flat's top, from the middle's chunk as generated (its final heightmap, before the slope; Edges.top reads the
+		// same heightmap once it is loaded).
+		int base = level.getChunkSource().getChunk(cx >> 4, cz >> 4, net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES, true)
+				.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx & 15, cz & 15);
+		java.util.function.IntBinaryOperator top = (x, z) -> base + Math.clamp((x - (cx - half / 2)) / per, 0, rise);
+		SelfCreated2HollowTests.raise(level, new BoundingBox(cx - half, base, cz - half, cx + half, base, cz + half), top,
+				(x, y, z) -> y == top.applyAsInt(x, z) ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.STONE.defaultBlockState(), () -> {
+					for (int x = (cx - half - 16) >> 4; x <= (cx + half + 16) >> 4; x++) {
+						for (int z = (cz - half - 16) >> 4; z <= (cz + half + 16) >> 4; z++) {
+							level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new ChunkPos(x, z), 0);
+							level.getChunk(x, z);
+						}
+					}
+				});
+		int flat = Edges.top(level, cx - half - 8, cz);
+		if (flat != base) {
+			throw new IllegalStateException("the flat's top " + flat + ", read before " + base);
 		}
 		return base;
 	}
@@ -1150,6 +1151,11 @@ public class SelfCreated3HollowFloorTests {
 					}
 					continue;
 				}
+				if (!id.equals("s18")) {
+					// s20 and the line: SelfCreated3HollowFloorTestsUnit.version3OfTheHollowAndTheFloorStillBuildsAsBefore, the same
+					// pins over the same noise; here the hollow's, over a real level's registries.
+					continue;
+				}
 				long[] p = PINS3.get(id);
 				if (p == null) {
 					wrong.add(id + " has no pin");
@@ -1161,14 +1167,13 @@ public class SelfCreated3HollowFloorTests {
 					wrong.add(id + " v" + p[4] + " fills to " + hash + ", pinned " + p[5]);
 				}
 			}
-			// The line's version 3: the first segment the default config lays out in this world, built as version 3.
-			com.forzacode.a1016_02.world.sc2.s19.LinePlan.Segment segment = com.forzacode.a1016_02.world.sc2.s19.LinePlan.of(snapshot.seed(), snapshot.salt(),
-					new com.forzacode.a1016_02.world.sc2.s19.Sc19Config(), world.minY(), world.maxY()).getFirst();
-			long line = SelfCreated3KitTests.fillHash(level, world, new com.forzacode.a1016_02.world.sc2.s19.LineShape(segment, world.terrain(), 3));
+			// The line's version 3: the first segment the default config lays out in this world, built as version 3 (its pin
+			// checked in the unit layer).
 			if (pin) {
+				com.forzacode.a1016_02.world.sc2.s19.LinePlan.Segment segment = com.forzacode.a1016_02.world.sc2.s19.LinePlan.of(snapshot.seed(), snapshot.salt(),
+						new com.forzacode.a1016_02.world.sc2.s19.Sc19Config(), world.minY(), world.maxY()).getFirst();
+				long line = SelfCreated3KitTests.fillHash(level, world, new com.forzacode.a1016_02.world.sc2.s19.LineShape(segment, world.terrain(), 3));
 				Sc2RealNoise.log("PIN3 \"s19\" " + segment.arm() + " " + segment.t0() + ".." + segment.t1() + ": " + line + "L");
-			} else if (line != PIN3_LINE) {
-				wrong.add("s19 v3 fills to " + line + ", pinned " + PIN3_LINE);
 			}
 		} finally {
 			Snapshot.install(null);
@@ -1185,42 +1190,50 @@ public class SelfCreated3HollowFloorTests {
 
 	// --- the hollow's land ---
 
+	/** The three real worlds the hollow's land is read in. */
+	static final long[] LAND_SEEDS = {3412118725528132917L, -967261395820773912L, -6861036433006232429L};
+
+	/** What reading the hollow's land both ways found: points compared, how many differ (and the first), the time each way. */
+	record LandRead(int points, int differ, String first, long fast, long slow, List<String> wrong) {
+	}
+
 	/**
-	 * The hollow's land top read a volume at a time ({@code HollowLand}) is the generator's own top
-	 * ({@code Terrain.ground}, a column at a time) at every point, in mountains and hills of three real worlds, clamped
-	 * the same way under its lowest height; and it is cheaper.
+	 * The hollow's land top read a volume at a time ({@code HollowLand}) against the generator's own top a column at a
+	 * time, in {@code perSeed} areas (13 x 13 points 4 apart, one not asked) of each world, at random spots of its
+	 * mountains and hills, clamped under the lowest height.
 	 */
-	@GameTest(environment = HEIGHTS, maxTicks = 400)
-	public void theHollowsLandReadAVolumeAtATimeIsTheColumnsOwnTop(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
+	static LandRead readLand(java.util.function.LongFunction<com.forzacode.a1016_02.world.gen.Terrain> terrainOf, long[] seeds, int perSeed) {
 		long fast = 0;
 		long slow = 0;
 		int points = 0;
 		int differ = 0;
 		String first = null;
-		for (long seed : new long[] {3412118725528132917L, -967261395820773912L, -6861036433006232429L}) {
-			Sc2RealNoise.World world = Sc2RealNoise.normal(level, seed);
+		List<String> wrong = new ArrayList<>();
+		for (long seed : seeds) {
+			com.forzacode.a1016_02.world.gen.Terrain terrain = terrainOf.apply(seed);
 			java.util.Random random = new java.util.Random(seed);
-			for (int k = 0; k < 6; k++) {
+			for (int k = 0; k < perSeed; k++) {
 				int x0 = (random.nextInt(400) - 200) * 16 + 4;
 				int z0 = (random.nextInt(400) - 200) * 16 - 8;
 				int n = 13;
 				int yLow = 56 + random.nextInt(4) * 13;
-				int clamp = Math.max(yLow, world.terrain().seaLevel() + 1) - 1;
+				int clamp = Math.max(yLow, terrain.seaLevel() + 1) - 1;
 				boolean[] want = new boolean[n * n];
 				java.util.Arrays.fill(want, true);
 				want[5] = false;
 				long t = System.nanoTime();
-				int[] tops = com.forzacode.a1016_02.world.sc2.s18.HollowLand.tops(world.terrain(), x0, z0, 4, n, n, yLow, want);
+				int[] tops = com.forzacode.a1016_02.world.sc2.s18.HollowLand.tops(terrain, x0, z0, 4, n, n, yLow, want);
 				fast += System.nanoTime() - t;
 				for (int i = 0; i < n; i++) {
 					for (int j = 0; j < n; j++) {
 						if (!want[i * n + j]) {
-							helper.assertTrue(tops[i * n + j] == clamp, "a point not asked reads the lowest");
+							if (tops[i * n + j] != clamp) {
+								wrong.add("a point not asked reads the lowest");
+							}
 							continue;
 						}
 						long u = System.nanoTime();
-						int g = Math.max(clamp, world.terrain().ground(x0 + 4 * i, z0 + 4 * j));
+						int g = Math.max(clamp, terrain.ground(x0 + 4 * i, z0 + 4 * j));
 						slow += System.nanoTime() - u;
 						points++;
 						if (g != tops[i * n + j]) {
@@ -1233,9 +1246,22 @@ public class SelfCreated3HollowFloorTests {
 				}
 			}
 		}
-		Sc2RealNoise.log(String.format(Locale.ROOT, "hollow land: %d points, %d differ, volume %.1f us a point, columns %.1f us", points, differ, fast / 1e3 / points,
-				slow / 1e3 / points));
-		helper.assertTrue(differ == 0, "the volume's top is the column's: " + differ + " of " + points + " differ, first " + first);
+		return new LandRead(points, differ, first, fast, slow, wrong);
+	}
+
+	/**
+	 * The hollow's land top read a volume at a time ({@code HollowLand}) is the generator's own top
+	 * ({@code Terrain.ground}, a column at a time) at every point, clamped the same way under its lowest height: here the
+	 * wiring, over the noise as a real level's registries make it, in one area of the first world; every area of the three
+	 * worlds (and that it is cheaper): SelfCreated3HollowFloorTestsUnit.theHollowsLandReadAVolumeAtATimeIsTheColumnsOwnTop.
+	 */
+	@GameTest(environment = HEIGHTS, maxTicks = 400)
+	public void theHollowsLandReadAVolumeAtATimeIsTheColumnsOwnTop(GameTestHelper helper) {
+		ServerLevel level = helper.getLevel();
+		LandRead read = readLand(seed -> Sc2RealNoise.normal(level, seed).terrain(), new long[] {LAND_SEEDS[0]}, 1);
+		helper.assertTrue(read.wrong().isEmpty(), read.wrong().isEmpty() ? "" : read.wrong().getFirst());
+		helper.assertTrue(read.points() == 168 && read.differ() == 0, "the volume's top is the column's: " + read.differ() + " of " + read.points()
+				+ " differ, first " + read.first());
 		helper.succeed();
 	}
 
