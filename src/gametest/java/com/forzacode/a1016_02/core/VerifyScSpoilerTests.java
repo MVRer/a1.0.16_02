@@ -33,7 +33,9 @@ import com.forzacode.a1016_02.world.sc.TorchTrail;
 import com.forzacode.a1016_02.world.sc.Tracks;
 import com.forzacode.a1016_02.world.sc.Turned;
 import com.forzacode.a1016_02.world.sc.WhereHeStood;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -241,6 +243,41 @@ public class VerifyScSpoilerTests {
 	 * The SC-7 row's spoiler grep on the commands: every literal and argument under {@code /a1016 sc}, and every line of
 	 * its usage (what tab completion and {@code /help a1016} show), held to the list.
 	 */
+	/**
+	 * The file this server wrote, once every section of the layer was read (as the game reads it: each is written back then,
+	 * so a file left by an older build holds the new keys too). Kept as a game test: it writes the config file, which only
+	 * the server's own config dir may take.
+	 */
+	@GameTest
+	public void theServersConfigFileNamesNothing(GameTestHelper helper) throws IOException {
+		List<String> named = new ArrayList<>();
+		for (Map.Entry<String, Section> entry : sections().entrySet()) {
+			section(entry.getKey(), entry.getValue());
+		}
+		Path file = FabricLoader.getInstance().getConfigDir().resolve("a1016_02.json");
+		if (Files.isRegularFile(file)) {
+			JsonElement root = JsonParser.parseString(Files.readString(file));
+			JsonObject sections = root.isJsonObject() && root.getAsJsonObject().get("sections") instanceof JsonObject s ? s : new JsonObject();
+			for (String name : sections.keySet()) {
+				if (!name.equals("sc") && !name.matches("sc\\d\\d")) {
+					continue;
+				}
+				helper.assertTrue(sections().containsKey(name), "the section " + name + " is not held to D-080 here (a second-wave section's class is ScNNConfig"
+						+ " in its sc2 package; a first-wave one is listed in sections())");
+				if (sections.get(name) instanceof JsonObject section) {
+					for (String key : section.keySet()) {
+						String why = keyRefusal(key);
+						if (why != null) {
+							named.add(file.getFileName() + ": " + name + "." + key + " (" + why + ")");
+						}
+					}
+				}
+			}
+		}
+		helper.assertTrue(named.isEmpty(), named.size() + " config keys name the thing (D-080): " + named);
+		helper.succeed();
+	}
+
 	@GameTest
 	public void noCommandLiteralUnderScNamesAFeature(GameTestHelper helper) {
 		MinecraftServer server = helper.getLevel().getServer();

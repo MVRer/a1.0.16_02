@@ -16,11 +16,8 @@ import java.util.regex.Matcher;
 import java.util.stream.Stream;
 
 import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.annotations.SerializedName;
-import net.fabricmc.loader.api.FabricLoader;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests moved down from {@link VerifyScSpoilerTests} (no world needed). */
@@ -38,31 +35,8 @@ class VerifyScSpoilerTestsUnit {
 				}
 			}
 		}
-		// The file this server wrote, once every section of the layer was read (as the game reads it: each is written back
-		// then, so a file left by an older build holds the new keys too).
-		for (Map.Entry<String, VerifyScSpoilerTests.Section> entry : VerifyScSpoilerTests.sections().entrySet()) {
-			VerifyScSpoilerTests.section(entry.getKey(), entry.getValue());
-		}
-		Path file = FabricLoader.getInstance().getConfigDir().resolve("a1016_02.json");
-		if (Files.isRegularFile(file)) {
-			JsonElement root = JsonParser.parseString(Files.readString(file));
-			JsonObject sections = root.isJsonObject() && root.getAsJsonObject().get("sections") instanceof JsonObject s ? s : new JsonObject();
-			for (String name : sections.keySet()) {
-				if (!name.equals("sc") && !name.matches("sc\\d\\d")) {
-					continue;
-				}
-				assertTrue(VerifyScSpoilerTests.sections().containsKey(name), "the section " + name + " is not held to D-080 here (a second-wave section's class is ScNNConfig"
-						+ " in its sc2 package; a first-wave one is listed in sections())");
-				if (sections.get(name) instanceof JsonObject section) {
-					for (String key : section.keySet()) {
-						String why = VerifyScSpoilerTests.keyRefusal(key);
-						if (why != null) {
-							named.add(file.getFileName() + ": " + name + "." + key + " (" + why + ")");
-						}
-					}
-				}
-			}
-		}
+		// The file this server wrote is read by VerifyScSpoilerTests.theServersConfigFileNamesNothing (a game test: the unit JVM's
+		// config dir is the tracked one, which a unit run must not write).
 		assertTrue(named.isEmpty(), named.size() + " config keys name the thing (D-080): " + named);
 	}
 
