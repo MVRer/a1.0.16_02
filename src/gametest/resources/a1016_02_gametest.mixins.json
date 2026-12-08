@@ -6,11 +6,14 @@
 		"GameTestBatchCpuMixin",
 		"GameTestCpuMixin",
 		"GameTestCpuWriteMixin",
+		"GameTestInfoAccessor",
+		"GameTestReleaseMixin",
 		"GameTestSelectionMixin",
 		"GameTestServerAccessor",
 		"GameTestSkipChunkWritesMixin",
 		"GameTestSkipFinalSaveMixin",
-		"GameTestSkipRegionWritesMixin"
+		"GameTestSkipRegionWritesMixin",
+		"PlayerListAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1
