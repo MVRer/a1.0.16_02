@@ -164,6 +164,16 @@ class SelfCreated2HeightsTestsUnit {
 			Snapshot.install(null);
 		}
 		assertTrue(oracle.starts().size() >= 5, "starts recorded: " + oracle.starts().keySet());
+		// Every kind a structure places (each registered kind but the features and the demo) has its first start recorded:
+		// a kind added later is checked once the oracle is recorded again.
+		java.util.Set<String> kinds = new java.util.TreeSet<>();
+		for (Sc2Kind kind : Sc2Kind.all()) {
+			if (!SelfCreated2HeightsTests.FEATURE_KINDS.contains(kind.id()) && !SelfCreated2HeightsTests.NO_NATURAL_START.contains(kind.id())) {
+				kinds.add(kind.id());
+			}
+		}
+		assertTrue(kinds.size() >= 5 && oracle.starts().keySet().containsAll(kinds), "kinds without a recorded start: " + kinds + " / " + oracle.starts().keySet()
+				+ ": record the oracle again (" + ORACLE + ")");
 		assertTrue(wrong.isEmpty(), "shapes differ with the order of the reads: " + wrong);
 	}
 
