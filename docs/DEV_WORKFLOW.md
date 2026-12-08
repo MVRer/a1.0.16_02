@@ -24,6 +24,7 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
 | To | Run |
 |---|---|
 | Compile while editing (seconds; no game) | `./gradlew compileGametestJava` |
+| Just the jar, no game tests (seconds when warm) | `tools/build.sh [<branch>]` (`tools/build-cool.sh`: throttled) |
 | Run some game tests | `./gradlew runGameTest -Ptests=SelfCreated3FindTests` |
 | ... one test | `./gradlew runGameTest -Ptests=SelfCreated3FindTests.someMethod` |
 | ... several groups | `./gradlew runGameTest -Ptests=VerifyScCostTests,verify_v12` (one test server each, one after another) |
