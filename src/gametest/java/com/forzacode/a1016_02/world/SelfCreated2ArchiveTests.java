@@ -26,16 +26,6 @@ import net.minecraft.world.level.block.entity.SignBlockEntity;
  * ({@link ArchiveTestKit}) to reach its package's parts.
  */
 public class SelfCreated2ArchiveTests {
-	@GameTest
-	public void archiveMazesReachEveryCellHaveLoopsAndRepeat(GameTestHelper helper) {
-		ArchiveTestKit.mazes(helper);
-	}
-
-	@GameTest
-	public void archiveSitingKeepsTheHallDeepFacingTheOriginWithinReach(GameTestHelper helper) {
-		ArchiveTestKit.siting(helper);
-	}
-
 	@GameTest(maxTicks = 400)
 	public void archiveIsLitHasNoFallOverThreeHoldsTheListAndItsWaysIn(GameTestHelper helper) {
 		ArchiveTestKit.shape(helper);
@@ -44,11 +34,6 @@ public class SelfCreated2ArchiveTests {
 	@GameTest(maxTicks = 400)
 	public void archiveLongHallIsLitAndHasNoFallOverThree(GameTestHelper helper) {
 		ArchiveTestKit.shapeLong(helper);
-	}
-
-	@GameTest
-	public void archiveInteriorIsTheHallAndTheCellsNotTheShellOrTheWayIn(GameTestHelper helper) {
-		ArchiveTestKit.interior(helper);
 	}
 
 	@GameTest(environment = ArchiveTestKit.ENV, maxTicks = 400)

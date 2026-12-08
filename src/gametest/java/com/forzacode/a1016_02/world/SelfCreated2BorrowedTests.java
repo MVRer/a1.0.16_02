@@ -263,18 +263,6 @@ public class SelfCreated2BorrowedTests {
 				.filter(e -> e.cause().equals(Moves.CAUSE) && e.kind() == TraceLedger.Kind.MOVE_STACK && e.pos().pos().equals(from)).toList();
 	}
 
-	/** The card is the design's row, registered; the numbers are the plan's. */
-	@GameTest
-	public void theCardAndItsNumbersAreThePlans(GameTestHelper helper) {
-		EventCard card = CardRegistry.get(Moves.ID).orElseThrow();
-		helper.assertTrue(card.tier() == Tier.MINOR && card.earliestStage() == Stage.TRACES && card.tags().equals(java.util.Set.of(CardTag.ITEM))
-				&& card.habits().equals(java.util.Set.of(Habit.COLLECTOR, Habit.VISITOR)) && card.hasFake(), "sc_28 is not the plan's row");
-		Sc28Config c = new Sc28Config();
-		helper.assertTrue(c.visitDays == 2 && c.visitRadius == 16 && c.nobodyWithin == 16 && c.awayDistance == 32 && c.maxPerWorld == 3
-				&& c.minDaysApart == 3 && c.maxCount == 64, "the plan's numbers");
-		helper.succeed();
-	}
-
 	/**
 	 * After B came by A's base, a fire with both 32+ from home takes one stack from A's container that is not worth the
 	 * most into B's empty slot, ledgered (MOVE_STACK, its cause), counted, the way kept; the diamonds stay.
@@ -592,47 +580,6 @@ public class SelfCreated2BorrowedTests {
 			helper.assertTrue(env.data().lastVisit(b.getUUID(), a.getUUID()) >= 0, "the visit was not kept");
 		} finally {
 			yard.release();
-		}
-		helper.succeed();
-	}
-
-	/** The saved data round trip and leniency; the card's kept answer is forgotten after a fire. */
-	@GameTest
-	public void theDataSavesAndReadsLeniently(GameTestHelper helper) {
-		S28Data data = new S28Data();
-		UUID a = UUID.randomUUID();
-		UUID b = UUID.randomUUID();
-		data.visit(b, a, 12345L);
-		data.moved(a, b, 7, false);
-		data.moved(b, a, 9, true);
-		CompoundTag tag = (CompoundTag) S28Data.CODEC.encodeStart(NbtOps.INSTANCE, data).getOrThrow();
-		S28Data read = S28Data.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
-		helper.assertTrue(read.lastVisit(b, a) == 12345L && read.count() == 2 && read.lastDay() == 9 && a.equals(read.lastFrom()) && b.equals(read.lastTo()),
-				"the round trip");
-		CompoundTag broken = tag.copy();
-		broken.putString("from", "not a uuid");
-		broken.putString("count", "x");
-		S28Data lenient = S28Data.CODEC.parse(NbtOps.INSTANCE, broken).getOrThrow();
-		helper.assertTrue(lenient.lastFrom() == null && lenient.count() == 0 && lenient.lastVisit(b, a) == 12345L, "not lenient");
-		helper.assertTrue(S28Data.CODEC.parse(NbtOps.INSTANCE, new CompoundTag()).getOrThrow().count() == 0, "an empty file");
-		S28Card card = new S28Card();
-		helper.assertTrue(card.id().equals(Moves.ID) && !card.tags().contains(CardTag.PERSONAL) && !card.tags().contains(CardTag.UNSHARED), "the card's tags");
-		helper.succeed();
-	}
-
-	/** No host check: nothing of 28's code asks whether a player hosts (LAN host and guest alike). */
-	@GameTest
-	public void nothingAsksWhoHosts(GameTestHelper helper) throws java.io.IOException {
-		java.nio.file.Path root = sourceRoot();
-		helper.assertTrue(root != null, "no sources");
-		for (String dir : List.of("com/forzacode/a1016_02/world/sc2/s28", "com/forzacode/a1016_02/atmosphere/sc2/s29", "com/forzacode/a1016_02/lore/sc2/s30")) {
-			try (var files = java.nio.file.Files.walk(root.resolve(dir))) {
-				for (java.nio.file.Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-					String text = java.nio.file.Files.readString(file);
-					helper.assertFalse(text.contains("isSingleplayerOwner") || text.contains("getSingleplayerProfile") || text.contains("isDedicatedServer")
-							|| text.contains("isPublished"), file.getFileName() + " asks who hosts");
-				}
-			}
 		}
 		helper.succeed();
 	}

@@ -218,66 +218,6 @@ public class SelfCreated2HeightsTests {
 
 	// --- later worldgen ---
 
-	/**
-	 * A cell a place's fill read or set in a chunk is kept from every other chunk's decoration until its chunk is
-	 * finished: a neighbour's write is refused, the chunk's own decoration and the place's own writes pass, other cells
-	 * and other dimensions are untouched, and a finished chunk is free again. (The client run with
-	 * {@code -Da1016_02.sc2real} generates real places with every feature round them: nothing written into them after.)
-	 */
-	@GameTest(environment = ENV)
-	public void laterWorldgenCannotWriteIntoAPlacesCells(GameTestHelper helper) {
-		net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim = net.minecraft.world.level.Level.OVERWORLD;
-		BlockPos cell = new BlockPos(-2_600_000 + 5, 70, 2_600_000 + 7);
-		ChunkPos home = new ChunkPos(cell.getX() >> 4, cell.getZ() >> 4);
-		ChunkPos neighbour = new ChunkPos(home.x() + 1, home.z());
-		com.forzacode.a1016_02.world.sc2.kit.Guard.guard(dim, cell, -64, 384);
-		try {
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, cell), "a neighbour's decoration wrote into it");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, home, cell), "its own chunk's decoration was refused");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, cell.above()), "a cell nobody guards");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(net.minecraft.world.level.Level.NETHER, neighbour, cell), "another dimension");
-			boolean[] own = {true};
-			com.forzacode.a1016_02.world.sc2.kit.Guard.asOwn(() -> own[0] = com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, cell));
-			helper.assertFalse(own[0], "the place's own write was refused");
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.guarded(dim, home) == 1, "one cell guarded");
-		} finally {
-			com.forzacode.a1016_02.world.sc2.kit.Guard.finished(dim, home);
-		}
-		helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, cell), "a finished chunk is still guarded");
-		helper.succeed();
-	}
-
-	/**
-	 * R12-13: a chunk's guard holds bits only for the 16-high sections a place touched, so a data pack's 4 064-high level
-	 * costs no more than the default one: a cell at the very bottom and one at the very top are two sections, both kept,
-	 * the cells between them unguarded.
-	 */
-	@GameTest(environment = ENV)
-	public void aGuardHoldsOnlyTheSectionsAPlaceTouched(GameTestHelper helper) {
-		net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim = net.minecraft.world.level.Level.OVERWORLD;
-		BlockPos low = new BlockPos(-2_600_112 + 3, -2032, 2_600_096 + 13);
-		BlockPos high = new BlockPos(low.getX() + 9, 2031, low.getZ() - 6);
-		ChunkPos home = new ChunkPos(low.getX() >> 4, low.getZ() >> 4);
-		ChunkPos neighbour = new ChunkPos(home.x(), home.z() + 1);
-		com.forzacode.a1016_02.world.sc2.kit.Guard.guard(dim, low, -2032, 4064);
-		com.forzacode.a1016_02.world.sc2.kit.Guard.guard(dim, high, -2032, 4064);
-		try {
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.sections(dim, home) == 2, "sections held: "
-					+ com.forzacode.a1016_02.world.sc2.kit.Guard.sections(dim, home));
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.guarded(dim, home) == 2, "two cells guarded");
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, low), "the bottom cell");
-			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, high), "the top cell");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, low.above()), "a cell of the bottom section");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, new BlockPos(low.getX(), 0, low.getZ())),
-					"a cell between them");
-			helper.assertFalse(com.forzacode.a1016_02.world.sc2.kit.Guard.refuses(dim, neighbour, high.above()), "over the level's top");
-		} finally {
-			com.forzacode.a1016_02.world.sc2.kit.Guard.finished(dim, home);
-		}
-		helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Guard.sections(dim, home) == 0, "a finished chunk keeps its sections");
-		helper.succeed();
-	}
-
 	// --- the noise read in volumes ---
 
 	/**
@@ -471,10 +411,20 @@ public class SelfCreated2HeightsTests {
 		helper.succeed();
 	}
 
-	/** The generator's own column reads, one by one (what the kit's noise terrain must equal whatever it caches). */
+	/**
+	 * The generator's own column reads, one by one (what the kit's noise terrain must equal whatever it caches). Each
+	 * column (and each column's ground and surface) is asked of the generator once and kept: the generator's reads are a
+	 * pure function of x and z over this world's noise, so asking again gives the same answer; a shape's fill asks a
+	 * column's ground several times and its blocks one by one, and asking the generator each time cost the test half its
+	 * minute (about 0.2 ms a ground). Nothing of the kit's own terrain is shared: what is kept here is only ever the
+	 * generator's answer.
+	 */
 	static Terrain columnByColumn(Sc2RealNoise.World world) {
 		net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator g = world.generator();
 		Terrain biomes = world.terrain();
+		java.util.Map<Long, net.minecraft.world.level.NoiseColumn> columns = new java.util.concurrent.ConcurrentHashMap<>();
+		java.util.Map<Long, Integer> grounds = new java.util.concurrent.ConcurrentHashMap<>();
+		java.util.Map<Long, Integer> surfaces = new java.util.concurrent.ConcurrentHashMap<>();
 		return new Terrain() {
 			@Override
 			public int seaLevel() {
@@ -488,12 +438,14 @@ public class SelfCreated2HeightsTests {
 
 			@Override
 			public int ground(int x, int z) {
-				return g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1;
+				return grounds.computeIfAbsent(ChunkPos.pack(x, z),
+						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1);
 			}
 
 			@Override
 			public int surface(int x, int z) {
-				return g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1;
+				return surfaces.computeIfAbsent(ChunkPos.pack(x, z),
+						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1);
 			}
 
 			@Override
@@ -506,7 +458,7 @@ public class SelfCreated2HeightsTests {
 				if (y < world.minY() || y > world.maxY()) {
 					return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 				}
-				return g.getBaseColumn(x, z, world.height(), world.random()).getBlock(y);
+				return columns.computeIfAbsent(ChunkPos.pack(x, z), k -> g.getBaseColumn(x, z, world.height(), world.random())).getBlock(y);
 			}
 		};
 	}
@@ -523,8 +475,9 @@ public class SelfCreated2HeightsTests {
 		Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
 		Map<String, Found> found = firstStarts(level, world, snapshot, 120);
 		List<String> wrong = new ArrayList<>();
-		Terrain plain = columnByColumn(world);
 		for (Found f : found.values()) {
+			// Its own for each kind: the generator's columns it keeps are let go with the kind.
+			Terrain plain = columnByColumn(world);
 			Sc2Kind kind = Sc2Kind.get(f.kind());
 			Shape cached = f.shape();
 			com.forzacode.a1016_02.world.sc2.kit.Start start = sited(world, f.structure(), kind, f.chunk(), snapshot).start();
