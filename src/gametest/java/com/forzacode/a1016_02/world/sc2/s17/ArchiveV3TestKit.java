@@ -446,54 +446,7 @@ public final class ArchiveV3TestKit {
 		helper.assertTrue(lights > 40, "the faces' lighting fault: " + lights);
 	}
 
-	/**
-	 * R12-2: a start tied to version 2 builds version 2 (17 high, no well) and one not tied builds version 3; version 3's kept
-	 * numbers (the tunnels, the well's cut, front land and the world's lowest block) give back the same well.
-	 */
-	public static void versions(GameTestHelper helper) {
-		Start start = new Start(new BlockPos(1000, FLOOR, 2000), Direction.EAST, ArchivePlan.variant3(true, 0.08, false, 0, -64), 9L);
-		ArchivePlan old = ArchivePlan.of(start.withVersion(2), new int[0]);
-		ArchivePlan now = ArchivePlan.of(start, new int[0]);
-		helper.assertTrue(old.version == 2 && old.well == null && old.height() == ArchivePlan.HEIGHT && old.cols == 7, "version 2: " + old.version);
-		helper.assertTrue(now.version == ArchiveShape.VERSION && now.well != null && now.height() == ArchivePlan.HEIGHT3, "version 3: " + now.version);
-		ArchivePlan kept = ArchivePlan.of(start, now.lengths());
-		helper.assertTrue(kept.well != null && kept.well.top == now.well.top && kept.well.land == now.well.land && kept.well.lowest == -64
-				&& kept.box().equals(now.box()), "the kept numbers give another well");
-		ArchivePlan small = ArchivePlan.of(new Start(start.origin(), start.facing(), ArchivePlan.variant3(true, 0.08, true, 0, -64), 9L), new int[0]);
-		helper.assertTrue(small.length == ArchivePlan.LONG && small.cols == 5 && small.rows == 3, "the small annex: " + small.cols + " x " + small.rows);
-		helper.succeed();
-	}
-
-	/**
-	 * Version 3's siting: the floor 51 under the land (its ceiling's top 8 under); refused when the land over any part dips
-	 * (a valley across the hall, a cliff beside it: the floor would go under -24); refused when the well's column is in the
-	 * deep dark at its pool; in a world from 0 to 255 the well's pool keeps the kit's bottom.
-	 */
-	public static void siting3(GameTestHelper helper) {
-		ArchiveSiting siting = new ArchiveSiting();
-		ChunkPos chunk = new ChunkPos(60, 0);
-		Optional<Start> flat = siting.find(ArchiveTestKit.query(helper, chunk, 70, net.minecraft.world.level.biome.Biomes.PLAINS));
-		helper.assertTrue(flat.isPresent() && flat.get().origin().getY() <= 70 - ArchiveSiting.UNDER_GROUND3, "flat: " + flat);
-		// A valley 40 deep, 12 wide, across the middle of where the hall goes: the floor follows it down or refuses.
-		Start s = flat.get();
-		ArchivePlan p = ArchivePlan.of(s, new int[0]);
-		BlockPos mid = p.at(0, 0, -p.length / 2);
-		Holder<Biome> plains = helper.getLevel().registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS);
-		Terrain valley = new Dipped(70, 30, mid, 6, plains, null);
-		Optional<Start> over = siting.find(withTerrain(helper, chunk, valley));
-		helper.assertTrue(over.isEmpty() || over.get().origin().getY() <= 30 - ArchiveSiting.UNDER_GROUND3, "over a valley: " + over);
-		Terrain deepDark = new Dipped(70, 70, mid, 0, plains,
-				helper.getLevel().registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(net.minecraft.world.level.biome.Biomes.DEEP_DARK));
-		helper.assertTrue(siting.find(withTerrain(helper, chunk, deepDark)).isEmpty(), "the well in the deep dark");
-		Siting.Query low = new Siting.Query(chunk, new ArchiveTestKit.Flat(110, plains), ArchiveTestKit.query(helper, chunk, 110,
-				net.minecraft.world.level.biome.Biomes.PLAINS).snapshot(), 42L, RandomSource.create(1), 0, 255);
-		Optional<Start> shallow = siting.find(low);
-		if (shallow.isPresent()) {
-			ArchivePlan sp = ArchivePlan.of(shallow.get(), new ArchiveTestKit.Flat(110, plains));
-			helper.assertTrue(sp.well != null && sp.well.lowest == 0 && sp.box().minY() >= Heights.BOTTOM, "a 0 to 255 world: " + sp.box());
-		}
-		helper.succeed();
-	}
+	// R12-2's versions and version 3's siting (world-free) are unit tests: ArchiveV3TestKitUnit.
 
 	/** A flat land {@code ground} high with a square dip to {@code low} round {@code at} ({@code half} out), biome {@code deep} under 0 if set. */
 	record Dipped(int ground, int low, BlockPos at, int half, Holder<Biome> biome, @org.jspecify.annotations.Nullable Holder<Biome> deep) implements Terrain {
@@ -526,11 +479,6 @@ public final class ArchiveV3TestKit {
 		public BlockState block(int x, int y, int z) {
 			return y <= ground(x, z) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
 		}
-	}
-
-	static Siting.Query withTerrain(GameTestHelper helper, ChunkPos chunk, Terrain terrain) {
-		Siting.Query q = ArchiveTestKit.query(helper, chunk, 70, net.minecraft.world.level.biome.Biomes.PLAINS);
-		return new Siting.Query(chunk, terrain, q.snapshot(), q.worldSeed(), RandomSource.create(chunk.pack()), q.minY(), q.maxY());
 	}
 
 	/**

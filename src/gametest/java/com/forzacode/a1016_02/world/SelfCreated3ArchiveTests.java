@@ -36,7 +36,8 @@ public class SelfCreated3ArchiveTests {
 	 * filled chunk by chunk as worldgen would: no built block of it (cobblestone, shelves, planks, logs) has a face on air or
 	 * water the plan did not open (the sky, a cave, a crevasse, a river or a cliff's air; its openings are its insides, its
 	 * ways' mouths, the well's crack, the pool), and SC2-H's audit is clean (no fluid in it, no leak, no cave into it, no
-	 * part in mid air). The same starts as version 2 are the control (the scan must see). Logs each chunk's fill time.
+	 * part in mid air). The same starts as version 2 are the control (the scan must see; each start's noise is read once
+	 * for both). Logs each chunk's fill time.
 	 */
 	@GameTest(environment = "a1016_02:world/sc2_heights", maxTicks = 36000)
 	public void noWallOfItInSight(GameTestHelper helper) {
@@ -81,61 +82,41 @@ public class SelfCreated3ArchiveTests {
 						wrong.add("a start of version " + ArchiveV3TestKit.version(shape));
 						continue;
 					}
+					// The control: the same start as version 2 (no jacket): the scan must be able to see what it looks for.
+					Shape old = kind.shape(sited.start().withVersion(2), world.terrain());
 					BoundingBox box = shape.box();
 					int minY = Math.max(lowest, box.minY() - 8);
 					int baseTop = Math.min(world.maxY(), box.maxY() + 8);
-					Overlay.Base base = NoiseVolume.base(world.generator(), world.random(), minY, baseTop);
+					BoundingBox oldBox = old.box();
+					int oldMinY = Math.max(lowest, oldBox.minY() - 8);
+					int oldTop = Math.min(world.maxY(), oldBox.maxY() + 8);
+					// The noise read once for both (each sees only its own range, as NoiseVolume.base gives it).
+					SharedNoise noise = new SharedNoise(world, Math.min(minY, oldMinY), Math.max(baseTop, oldTop));
+					Overlay.Base base = noise.base(minY, baseTop);
 					Overlay overlay = new Overlay(base, true);
-					overlay.fill(shape, world.terrain(), level.registryAccess(), lowest, world.maxY(), Optional.empty());
-					// Timed: a second fill, warm (the noise read and the code run once), chunk by chunk as worldgen does.
-					Overlay timed = new Overlay(base, true);
-					for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
-						for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
-							BoundingBox column = new BoundingBox(cx << 4, lowest + 1, cz << 4, (cx << 4) + 15, world.maxY(), (cz << 4) + 15);
-							Optional<BoundingBox> clip = com.forzacode.a1016_02.world.sc2.kit.Draw.intersection(column, box);
-							if (clip.isEmpty()) {
-								continue;
-							}
-							long t0 = System.nanoTime();
-							shape.fill(timed.writer(clip.get(), world.terrain(), level.registryAccess()), clip.get());
-							double ms = (System.nanoTime() - t0) / 1e6;
-							chunkMillis.add(ms);
-							if (ms > 25) {
-								slow.add(String.format(java.util.Locale.ROOT, "%.1f ms chunk %d %d of %s %s", ms, cx, cz, world.name(), ArchiveV3TestKit.part(shape, cx, cz)));
-							}
+					ChunkTime time = (cx, cz, ms) -> {
+						chunkMillis.add(ms);
+						if (ms > 25) {
+							slow.add(String.format(java.util.Locale.ROOT, "%.1f ms chunk %d %d of %s %s", ms, cx, cz, world.name(), ArchiveV3TestKit.part(shape, cx, cz)));
 						}
-					}
+					};
+					fillTimed(overlay, shape, world, level, lowest, null);
+					// Timed: a second fill, warm (the noise read and the code run once), chunk by chunk as worldgen does.
+					fillTimed(new Overlay(base, true), shape, world, level, lowest, time);
 					List<String> exposed = ArchiveV3TestKit.exposed(shape, overlay, world.terrain(), minY, baseTop);
 					Sc2Audit.Report audit = Sc2Audit.of(shape, overlay, baseTop, List.of());
 					starts++;
-					// The control: the same start as version 2 (no jacket): the scan must be able to see what it looks for.
-					Shape old = kind.shape(sited.start().withVersion(2), world.terrain());
-					BoundingBox oldBox = old.box();
-					Overlay.Base oldBase = NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, oldBox.minY() - 8),
-							Math.min(world.maxY(), oldBox.maxY() + 8));
+					Overlay.Base oldBase = noise.base(oldMinY, oldTop);
 					Overlay oldOverlay = new Overlay(oldBase, true);
-					oldOverlay.fill(old, world.terrain(), level.registryAccess(), lowest, world.maxY(), Optional.empty());
-					Overlay oldTimed = new Overlay(oldBase, true);
-					for (int cx = oldBox.minX() >> 4; cx <= oldBox.maxX() >> 4; cx++) {
-						for (int cz = oldBox.minZ() >> 4; cz <= oldBox.maxZ() >> 4; cz++) {
-							BoundingBox column = new BoundingBox(cx << 4, lowest + 1, cz << 4, (cx << 4) + 15, world.maxY(), (cz << 4) + 15);
-							Optional<BoundingBox> clip = com.forzacode.a1016_02.world.sc2.kit.Draw.intersection(column, oldBox);
-							if (clip.isEmpty()) {
-								continue;
-							}
-							long t0 = System.nanoTime();
-							old.fill(oldTimed.writer(clip.get(), world.terrain(), level.registryAccess()), clip.get());
-							oldMillis.add((System.nanoTime() - t0) / 1e6);
-						}
-					}
-
-					control += ArchiveV3TestKit.exposed(old, oldOverlay, world.terrain(), Math.max(lowest, oldBox.minY() - 8),
-							Math.min(world.maxY(), oldBox.maxY() + 8)).size();
+					ChunkTime oldTime = (cx, cz, ms) -> oldMillis.add(ms);
+					fillTimed(oldOverlay, old, world, level, lowest, null);
+					fillTimed(new Overlay(oldBase, true), old, world, level, lowest, oldTime);
+					control += ArchiveV3TestKit.exposed(old, oldOverlay, world.terrain(), oldMinY, oldTop).size();
 					String at = world.name() + " " + world.seed() + " " + chunk + " " + sited.start().origin().toShortString();
 					if (!exposed.isEmpty()) {
 						wrong.add(at + ": " + exposed.size() + " exposed, first " + exposed.subList(0, Math.min(4, exposed.size())));
 					}
-					Sc2Audit.Report oldAudit = Sc2Audit.of(old, oldOverlay, Math.min(world.maxY(), oldBox.maxY() + 8), List.of());
+					Sc2Audit.Report oldAudit = Sc2Audit.of(old, oldOverlay, oldTop, List.of());
 					boolean newFinding = audit.fluid() > oldAudit.fluid() || audit.leak() > oldAudit.leak() || audit.cave() > oldAudit.cave()
 							|| audit.sky() > 0 || audit.floating() > oldAudit.floating() || !(audit.entrance().equals("ok") || audit.entrance().equals("closed"));
 					if (!audit.clean(false) && !newFinding) {
@@ -175,6 +156,71 @@ public class SelfCreated3ArchiveTests {
 		helper.assertTrue(starts >= 8, "too few starts scanned: " + starts);
 		helper.assertTrue(wrong.isEmpty(), "faults: " + wrong);
 		helper.succeed();
+	}
+
+	/** A chunk's fill time, for the log. */
+	private interface ChunkTime {
+		void took(int cx, int cz, double ms);
+	}
+
+	/**
+	 * Fills {@code shape} into {@code overlay} chunk column by chunk column as worldgen does (what {@link Overlay#fill} does,
+	 * with the level's lowest block and top), timing each chunk if {@code time} is set.
+	 */
+	private static void fillTimed(Overlay overlay, Shape shape, Sc2RealNoise.World world, ServerLevel level, int lowest, @org.jspecify.annotations.Nullable ChunkTime time) {
+		BoundingBox box = shape.box();
+		for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
+			for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
+				BoundingBox column = new BoundingBox(cx << 4, lowest + 1, cz << 4, (cx << 4) + 15, world.maxY(), (cz << 4) + 15);
+				Optional<BoundingBox> clip = com.forzacode.a1016_02.world.sc2.kit.Draw.intersection(column, box);
+				if (clip.isEmpty()) {
+					continue;
+				}
+				long t0 = System.nanoTime();
+				shape.fill(overlay.writer(clip.get(), world.terrain(), level.registryAccess()), clip.get());
+				if (time != null) {
+					time.took(cx, cz, (System.nanoTime() - t0) / 1e6);
+				}
+			}
+		}
+	}
+
+	/**
+	 * One start's noise from {@code lo} to {@code hi}, a chunk's volume read the first time a cell of it is asked, for the
+	 * version 3 scan and its version 2 control together; each {@link #base} answers as {@link NoiseVolume#base} over its own
+	 * range (air above it, the generator's default block under it, the noise's block in it).
+	 */
+	private static final class SharedNoise {
+		private final Sc2RealNoise.World world;
+		private final int lo;
+		private final int sy;
+		private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<net.minecraft.world.level.block.state.BlockState[]> chunks = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+
+		SharedNoise(Sc2RealNoise.World world, int lo, int hi) {
+			this.world = world;
+			this.lo = lo;
+			this.sy = hi - lo + 1;
+		}
+
+		Overlay.Base base(int minY, int maxY) {
+			net.minecraft.world.level.block.state.BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+			net.minecraft.world.level.block.state.BlockState stone = world.generator().generatorSettings().value().defaultBlock();
+			return (x, y, z) -> {
+				if (y > maxY) {
+					return air;
+				}
+				if (y < minY) {
+					return stone;
+				}
+				long key = ((long) (x >> 4) << 32) | ((z >> 4) & 0xFFFFFFFFL);
+				net.minecraft.world.level.block.state.BlockState[] blocks = chunks.get(key);
+				if (blocks == null) {
+					blocks = NoiseVolume.blocks(world.generator(), world.random(), x & ~15, lo, z & ~15, 16, sy, 16);
+					chunks.put(key, blocks);
+				}
+				return blocks[(y - lo) + ((x & 15) + (z & 15) * 16) * sy];
+			};
+		}
 	}
 
 	/** Dev, when asked ({@code -Da1016_02.sc3why=true}): why the archive's sitings refuse, over three default worlds. */
@@ -222,17 +268,7 @@ public class SelfCreated3ArchiveTests {
 		ArchiveV3TestKit.shape3(helper);
 	}
 
-	/** R12-2: version 2 still builds version 2; version 3's kept numbers give back its well; the small annex. */
-	@GameTest(environment = "a1016_02:world/s17")
-	public void versionsStayApart(GameTestHelper helper) {
-		ArchiveV3TestKit.versions(helper);
-	}
-
-	/** Version 3's siting: its depth, a valley over the hall, the deep dark at the well, a world from 0 to 255. */
-	@GameTest(environment = "a1016_02:world/s17")
-	public void sitingOfTheStacks(GameTestHelper helper) {
-		ArchiveV3TestKit.siting3(helper);
-	}
+	// R12-2's versionsStayApart and version 3's sitingOfTheStacks need no world: unit tests in sc2.s17.ArchiveV3TestKitUnit.
 
 	/** Version 3: worldgen builds exactly what the gallery builds, the six's written records included. */
 	@GameTest(environment = "a1016_02:world/s17", maxTicks = 2400)
