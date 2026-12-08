@@ -352,7 +352,13 @@ def testPatterns = providers.gradleProperty("tests").getOrElse("").split(",").co
 // only vanilla's always_pass test after them, so `./gradlew runGameTest` and `build` still mean the whole suite.
 // -Pshards=1 runs it all in one server, as before. A selection with commas needs the game test mod's mixin
 // (gametest.mixin.GameTestSelectionMixin).
-def shardCount = providers.gradleProperty("shards").map { it as Integer }.getOrElse(1)
+// Several -Ptests patterns run in one server as one comma-separated selection (the game test mod's mixin), not a server each.
+if (testPatterns.size() > 1) {
+	testPatterns = [testPatterns.join(",")]
+}
+// -Pshard=<i>/<n> (CI's matrix): run only shard i of n, in runGameTest's own server.
+def oneShard = providers.gradleProperty("shard").orNull
+def shardCount = oneShard != null ? (oneShard.split("/")[1] as Integer) : providers.gradleProperty("shards").map { it as Integer }.getOrElse(1)
 if (testPatterns.isEmpty() && shardCount > 1) {
 	def registered = new groovy.json.JsonSlurper().parseText(providers.fileContents(
 			layout.projectDirectory.file("src/gametest/resources/fabric.mod.json")).asText.get()).entrypoints."fabric-gametest"
@@ -371,8 +377,12 @@ if (testPatterns.isEmpty() && shardCount > 1) {
 				loads[i] += weightOf(cls)
 				globs[i] << "a1016_02_gametest:" + cls.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_*"
 			}
-	testPatterns = ["minecraft:always_pass"] + globs.collect { it.join(",") }
+	testPatterns = oneShard != null ? [globs[(oneShard.split("/")[0] as Integer) - 1].join(",")]
+			: ["minecraft:always_pass"] + globs.collect { it.join(",") }
 }
+// Several servers at once on this machine (-Pshards): each sees 4 cores, so its GC, JIT and worker pools don't each size
+// themselves for all 10 (less heat; the heavy batches are bound by the one server thread anyway).
+def capThreads = oneShard == null && shardCount > 1
 // -Pask: the when-asked switches; -Pask.<name>=<value> for a value with commas in it.
 def asks = providers.gradleProperty("ask").getOrElse("").split(",").collect { it.trim() }.findAll { !it.isEmpty() }.collectEntries {
 	int eq = it.indexOf("=")
@@ -386,12 +396,15 @@ loom {
 			if (!testPatterns.isEmpty()) {
 				property("fabric-api.gametest.filter", testPatterns[0])
 			}
+			if (capThreads) {
+				vmArg("-XX:ActiveProcessorCount=4")
+			}
 			asks.each { k, v -> property(k, v) }
 		}
 		clientGameTest {
 			asks.each { k, v -> property(k, v) }
 		}
-		// Each further -Ptests pattern: a test server of its own, in its own folder, with its own report.
+		// Each further shard (-Pshards): a test server of its own, in its own folder, with its own report.
 		testPatterns.drop(1).eachWithIndex { pattern, i ->
 			create("gameTestPart${i + 2}") {
 				inherit(loom.runs.gameTest)
@@ -400,6 +413,8 @@ loom {
 				runDir = "build/run/gameTestPart${i + 2}"
 				property("fabric-api.gametest.filter", pattern)
 				property("fabric-api.gametest.report-file", file("build/gametest-report-part${i + 2}.xml").absolutePath)
+				// The GC log in this part's own folder (the inherited path is relative to each run folder; set it explicitly).
+				vmArg("-Xlog:gc:file=gc.log")
 			}
 		}
 	}

@@ -1,11 +1,10 @@
-# CI, sized to the free minutes (docs/DEV_WORKFLOW.md "CI"):
-# - Runs on pull requests, on pushes to main and self-created, and by hand. A push to any other branch runs nothing
-#   (open a PR when it needs CI), so one commit never runs twice as push + PR. Tags never run (the release is built
-#   locally by tools/release.sh).
-# - Pull requests and pushes to main / self-created: the full check (./gradlew build, with the game test suite).
-#   A manual run can pick the quick check (jar + unit tests, no game test server).
+# CI is the gate for the full game test suite (docs/DEV_WORKFLOW.md "CI"); locally agents run tools/check.sh.
+# - Runs on pull requests, on pushes to main and self-created, and by hand (gh workflow run build.yml --ref <branch>).
+#   A push to any other branch runs nothing, so one commit never runs twice as push + PR. Tags never run.
+# - Job "build": the jar and the unit tests (a few minutes). Job "game tests": the whole game test suite, split in two
+#   shards that run at the same time on two runners (-Pshard=i/2). A manual run can pick the quick check (build only).
 # - A newer push to the same branch or PR cancels the run still going; docs-only changes don't run.
-# - Gradle and Loom's Minecraft setup are cached between runs (written only from main and self-created).
+# - Gradle and Loom's Minecraft setup are cached (written only from main and self-created).
 
 name: build
 on:
@@ -28,36 +27,59 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      FULL: ${{ github.event_name != 'workflow_dispatch' || !inputs.quick }}
+    timeout-minutes: 20
     steps:
-      - name: checkout repository
-        uses: actions/checkout@v6
-      - name: validate gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6
-      - name: setup jdk
-        uses: actions/setup-java@v5
+      - uses: actions/checkout@v6
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v5
         with:
           java-version: '25'
           distribution: 'microsoft'
-      - name: setup gradle (cache)
-        uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/self-created' }}
-      - name: make gradle wrapper executable
-        run: chmod +x ./gradlew
-      - name: build (full check, with the game tests)
-        if: env.FULL == 'true'
-        run: ./gradlew build
-      - name: build (jar and unit tests)
-        if: env.FULL != 'true'
-        run: ./gradlew assemble test
+      - name: jar and unit tests
+        run: chmod +x ./gradlew && ./gradlew assemble test
+      - name: capture build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Artifacts
+          path: build/libs/
+          retention-days: 7
+      - name: capture unit test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-tests
+          path: build/test-results/test/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  game-tests:
+    if: github.event_name != 'workflow_dispatch' || !inputs.quick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: game tests (shard ${{ matrix.shard }}/2)
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: game tests
+        run: chmod +x ./gradlew && ./gradlew runGameTest -Pshard=${{ matrix.shard }}/2
       # The game test log only says how many tests failed; the names and messages are in the JUnit report.
       - name: list failed game tests
         if: failure()
         run: |
-          python3 - <<'EOF'
+          python3 - <<'PY'
           import glob, os, xml.etree.ElementTree as ET
           paths = sorted(glob.glob('build/gametest-report*.xml'))
           if not paths:
@@ -71,21 +93,15 @@ jobs:
                   print(f"::error title=game test failed::{case.get('name')}: {message}")
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('### Failed game tests\n\n' + ('\n'.join(f'- {l}' for l in lines) or 'none found in the report') + '\n')
-          EOF
-      - name: capture build artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: Artifacts
-          path: build/libs/
-          retention-days: 7
+          PY
       - name: capture game test report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gametest-report
+          name: gametest-report-shard-${{ matrix.shard }}
           path: |
             build/gametest-report*.xml
+            build/gametest-cpu*.csv
             build/run/gameTest*/logs/
-            build/test-results/test/
           if-no-files-found: ignore
           retention-days: 7
