@@ -8,6 +8,7 @@
 		"GameTestCpuWriteMixin",
 		"GameTestInfoAccessor",
 		"GameTestReleaseMixin",
+		"GameTestReleaseTickMixin",
 		"GameTestSelectionMixin",
 		"GameTestServerAccessor",
 		"GameTestSkipChunkWritesMixin",

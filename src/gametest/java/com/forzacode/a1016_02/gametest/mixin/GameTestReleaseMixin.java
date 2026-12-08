@@ -13,8 +13,8 @@ import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.server.MinecraftServer;
 
 /**
- * Test runs only: at the start of each batch (the previous one is done, no test is running) releases what finished
- * tests left behind; see GameTestRelease.
+ * Test runs only: the start of each batch (the previous one is done) marks what finished tests left behind for release
+ * at the next tick; see GameTestRelease.
  */
 @Mixin(GameTestRunner.class)
 abstract class GameTestReleaseMixin {
@@ -24,6 +24,6 @@ abstract class GameTestReleaseMixin {
 
 	@Inject(method = "runBatch", at = @At("HEAD"))
 	private void a1016_02$releaseFinished(int index, CallbackInfo ci) {
-		GameTestRelease.betweenBatches(this.server, ((GameTestRunner) (Object) this).getTestInfos());
+		GameTestRelease.batchStarting(this.server, ((GameTestRunner) (Object) this).getTestInfos());
 	}
 }

@@ -14,8 +14,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.players.PlayerList;
 
 /**
- * Test runs only (the game test mod, never the mod's jar): between two batches, when no test is running, lets go of
- * what finished tests left behind so the test server's heap does not grow with every batch.
+ * Test runs only (the game test mod, never the mod's jar): between two batches lets go of what finished tests left
+ * behind, so the test server's heap does not grow with every batch. Vanilla starts a batch from inside the last test's
+ * finish (possibly from one of its own run-at-tick callbacks, while their map is being iterated), so the start of a
+ * batch only marks the release; it runs at the head of the next GameTestTicker tick, when no test is mid-tick and the
+ * new batch's tests have not run yet (the ticker ticks a snapshot of its list).
  * <ul>
  * <li>Every ServerPlayer's constructor puts an advancements tracker (about 1 MB: the progress of every advancement, which
  * also holds the player) and a stats counter into the player list under its UUID; vanilla removes them only in
@@ -29,11 +32,31 @@ import net.minecraft.server.players.PlayerList;
 public final class GameTestRelease {
 	private static final Logger LOGGER = LoggerFactory.getLogger("a1016_02_gametest");
 
+	private static MinecraftServer server;
+	private static Iterable<GameTestInfo> infos;
+
 	private GameTestRelease() {
 	}
 
 	/** Called at the start of every batch (vanilla starts one only once the previous one is done). */
-	public static void betweenBatches(MinecraftServer server, Iterable<GameTestInfo> infos) {
+	public static void batchStarting(MinecraftServer server, Iterable<GameTestInfo> infos) {
+		GameTestRelease.server = server;
+		GameTestRelease.infos = infos;
+	}
+
+	/** Called at the head of every GameTestTicker tick, on the server thread. */
+	public static void tickStarting() {
+		if (server == null) {
+			return;
+		}
+		MinecraftServer server = GameTestRelease.server;
+		Iterable<GameTestInfo> infos = GameTestRelease.infos;
+		GameTestRelease.server = null;
+		GameTestRelease.infos = null;
+		release(server, infos);
+	}
+
+	private static void release(MinecraftServer server, Iterable<GameTestInfo> infos) {
 		int tests = 0;
 		for (GameTestInfo info : infos) {
 			if (!info.isDone()) {
