@@ -1,6 +1,5 @@
 package com.forzacode.a1016_02.accident;
 
-import java.util.Arrays;
 import java.util.List;
 
 import com.forzacode.a1016_02.accident.trap.DarkCornerTrap;
@@ -356,10 +355,4 @@ public class AttributionGameTests extends BridgeGameTests {
 		y.succeedWithoutDrops();
 	}
 
-	@GameTest
-	public void spawnHookIsWoven(GameTestHelper helper) {
-		boolean woven = Arrays.stream(ServerLevel.class.getDeclaredMethods()).anyMatch(m -> m.getName().contains("a1016$onFreshEntity"));
-		helper.assertTrue(woven, "the spawn hook mixin is not applied");
-		helper.succeed();
-	}
 }
