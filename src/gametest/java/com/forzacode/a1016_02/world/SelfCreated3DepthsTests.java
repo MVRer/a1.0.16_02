@@ -393,6 +393,10 @@ public class SelfCreated3DepthsTests {
 		// worked out yet on a loaded machine): read every tick until both copies are worked out, to the test's end. The
 		// house is shut but for its front door and (version 6) the window beside it (its other windows look onto rock, its
 		// back door onto the unlit stair): what its torches add at the tunnel's end came through them.
+		// The test server runs its ticks back to back (1200 in about a quarter of a second alone), so a tick count is no
+		// wait for the engine: first wait (real time, no tick passing) until it has taken in every change queued so far in
+		// both copies' chunks (the rock, the builds, the dark copy's torches going).
+		helper.assertTrue(Live.settleLight(level, rig.shape().box()) && Live.settleLight(level, dark.shape().box()), "the light did not settle");
 		helper.succeedWhen(() -> {
 			int[] light = {level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, end), level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
 					darkEnd), level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, mouth), level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
