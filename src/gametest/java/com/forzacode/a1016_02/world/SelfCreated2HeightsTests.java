@@ -123,10 +123,12 @@ public class SelfCreated2HeightsTests {
 	@GameTest(environment = ENV, maxTicks = 2400)
 	public void everyKindIsRefusedNearTheBottomAndTheTopNeverClipped(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		Sc2RealNoise.World world = Sc2RealNoise.normal(level, REAL_SEED);
-		Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
-		// R10-3's denser sets: more candidates round each centre cover the same land.
-		Map<String, Found> found = firstStarts(level, world, snapshot, 120);
+		// R10-3's denser sets: more candidates round each centre cover the same land (found once for this test and the
+		// order's, over one land).
+		RealStarts real = realStarts(level);
+		Sc2RealNoise.World world = real.world();
+		Snapshot snapshot = real.snapshot();
+		Map<String, Found> found = real.found();
 		List<String> report = new ArrayList<>();
 		for (Map.Entry<String, Holder<Structure>> e : Sc2RealNoise.structures(level).entrySet()) {
 			String id = e.getKey();
@@ -176,7 +178,8 @@ public class SelfCreated2HeightsTests {
 		ServerLevel level = helper.getLevel();
 		Map<String, Holder<Structure>> structures = Sc2RealNoise.structures(level);
 		List<Sc2RealNoise.World> worlds = new ArrayList<>();
-		Sc2RealNoise.World normal = Sc2RealNoise.normal(level, REAL_SEED);
+		// The default world's land as the other tests of this seed read it (its heights shared, as worldgen shares them).
+		Sc2RealNoise.World normal = realStarts(level).world();
 		worlds.add(normal);
 		worlds.add(normal.withHeight(level, 0, 256));
 		worlds.add(normal.withHeight(level, 0, 320));
@@ -222,15 +225,22 @@ public class SelfCreated2HeightsTests {
 
 	/**
 	 * The kit's volume read of the noise ({@link NoiseVolume}) gives every block the generator's own column read gives,
-	 * and so the same ground and surface: over the default world's mountains, sea and plains, the amplified and the
-	 * large-biome presets and a short world.
+	 * and so the same ground and surface. Here one chunk of the server's own noise (the wiring); every world and place
+	 * (the default world's mountains, sea and plains, the amplified and the large-biome presets and a short world) in the
+	 * unit layer, {@code SelfCreated2HeightsTestsUnit}, over the same vanilla noise.
 	 */
 	@GameTest(environment = ENV, maxTicks = 2400)
 	public void theNoiseReadInVolumesIsTheGeneratorsOwnColumns(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		List<Sc2RealNoise.World> worlds = List.of(Sc2RealNoise.normal(level, REAL_SEED), Sc2RealNoise.normal(level, 1L),
-				Sc2RealNoise.of(level, "amplified", Sc2RealNoise.PRESETS.get("amplified"), REAL_SEED, -64, 384),
-				Sc2RealNoise.of(level, "large", Sc2RealNoise.PRESETS.get("large"), 7L, -64, 384), Sc2RealNoise.normal(level, REAL_SEED).withHeight(level, 0, 256));
+		List<String> wrong = volumesAgainstColumns(List.of(Sc2RealNoise.normal(helper.getLevel(), REAL_SEED)), new int[][] {VOLUME_CENTRES[0]});
+		helper.assertTrue(wrong.isEmpty(), "the volume differs from the columns: " + wrong);
+		helper.succeed();
+	}
+
+	/** Where the volume test reads: SC2-5's peaks and beside them, sea, plains, far land both ways. */
+	static final int[][] VOLUME_CENTRES = {{1100, -900}, {1180, -760}, {-40, 3000}, {2600, -3600}, {5000, 5000}, {-6000, 1200}};
+
+	/** {@link #theNoiseReadInVolumesIsTheGeneratorsOwnColumns} over these worlds and centres: what differs (at most 10). */
+	static List<String> volumesAgainstColumns(List<Sc2RealNoise.World> worlds, int[][] centres) {
 		List<String> wrong = new ArrayList<>();
 		int columns = 0;
 		long columnNanos = 0;
@@ -238,7 +248,7 @@ public class SelfCreated2HeightsTests {
 		for (Sc2RealNoise.World world : worlds) {
 			int minY = Heights.lowest(world.height(), world.generator());
 			int sy = world.maxY() - minY + 1;
-			for (int[] c : new int[][] {{1100, -900}, {1180, -760}, {-40, 3000}, {2600, -3600}, {5000, 5000}, {-6000, 1200}}) {
+			for (int[] c : centres) {
 				int x0 = c[0] & ~15;
 				int z0 = c[1] & ~15;
 				long v0 = System.nanoTime();
@@ -272,22 +282,29 @@ public class SelfCreated2HeightsTests {
 			}
 		}
 		Sc2RealNoise.log(String.format(Locale.ROOT, "noise: %d columns by the generator %.1f us each (a column and its ground), a chunk's volume %.2f ms", columns,
-				columnNanos / 1e3 / columns, volumeNanos / 1e6 / (worlds.size() * 6)));
-		helper.assertTrue(wrong.isEmpty(), "the volume differs from the columns: " + wrong);
-		helper.succeed();
+				columnNanos / 1e3 / columns, volumeNanos / 1e6 / (worlds.size() * centres.length)));
+		return wrong;
 	}
 
 	/**
 	 * The kit's noise terrain answers a chunk read whole (once a thread asks about it often) exactly as column by column:
-	 * ground, surface and blocks, over 120 chunks of five worlds (mountains, sea, rivers, amplified, large biomes, short).
-	 * A shape's terrain must be the same whatever order a thread asks in, or two chunks of one place would disagree.
+	 * ground, surface and blocks. A shape's terrain must be the same whatever order a thread asks in, or two chunks of one
+	 * place would disagree. Here one chunk of the server's own noise (the wiring); the 120 chunks of five worlds
+	 * (mountains, sea, rivers, amplified, large biomes, short) in the unit layer, {@code SelfCreated2HeightsTestsUnit}.
 	 */
 	@GameTest(environment = ENV, maxTicks = 2400)
 	public void theNoiseTerrainReadWholeAnswersAsColumnByColumn(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		List<Sc2RealNoise.World> worlds = List.of(Sc2RealNoise.normal(level, REAL_SEED), Sc2RealNoise.normal(level, 20261024L),
-				Sc2RealNoise.of(level, "amplified", Sc2RealNoise.PRESETS.get("amplified"), 1L, -64, 384),
-				Sc2RealNoise.of(level, "large", Sc2RealNoise.PRESETS.get("large"), REAL_SEED, -64, 384), Sc2RealNoise.normal(level, 1L).withHeight(level, 0, 256));
+		// A land of its own (not the shared one): the chunk beside must be read column by column.
+		List<String> wrong = wholeAgainstColumns(List.of(Sc2RealNoise.normal(helper.getLevel(), REAL_SEED)), 1);
+		helper.assertTrue(wrong.isEmpty(), "read whole differs: " + wrong);
+		helper.succeed();
+	}
+
+	/**
+	 * {@link #theNoiseTerrainReadWholeAnswersAsColumnByColumn} over these worlds (each a land no other test read),
+	 * {@code chunks} random chunks each: what differs (at most 10).
+	 */
+	static List<String> wholeAgainstColumns(List<Sc2RealNoise.World> worlds, int chunks) {
 		List<String> wrong = new ArrayList<>();
 		int checked = 0;
 		long wholeNanos = 0;
@@ -295,7 +312,7 @@ public class SelfCreated2HeightsTests {
 		java.util.Random random = new java.util.Random(4);
 		long[] readCpu = new long[4];
 		for (Sc2RealNoise.World world : worlds) {
-			for (int k = 0; k < 24; k++) {
+			for (int k = 0; k < chunks; k++) {
 				int x0 = (random.nextInt(12000) - 6000) & ~15;
 				int z0 = (random.nextInt(12000) - 6000) & ~15;
 				if (k < 6) {
@@ -362,11 +379,10 @@ public class SelfCreated2HeightsTests {
 			}
 		}
 		Sc2RealNoise.log(String.format(Locale.ROOT, "noise terrain: a chunk's 256 grounds and surfaces whole %.2f ms; a column's ground and surface %.1f us; %d "
-				+ "columns checked", wholeNanos / 1e6 / (worlds.size() * 24), columnNanos / 1e3 / checked, checked));
+				+ "columns checked", wholeNanos / 1e6 / (worlds.size() * chunks), columnNanos / 1e3 / checked, checked));
 		Sc2RealNoise.log(String.format(Locale.ROOT, "noise reads in CPU time (%d each): a chunk's blocks whole %.2f ms, its heights %.2f ms, a 4 x 4's heights %.2f ms",
 				readCpu[3], readCpu[0] / 1e6 / readCpu[3], readCpu[1] / 1e6 / readCpu[3], readCpu[2] / 1e6 / readCpu[3]));
-		helper.assertTrue(wrong.isEmpty(), "read whole differs: " + wrong);
-		helper.succeed();
+		return wrong;
 	}
 
 	/** Dev: one start of the survey taken apart (-Da1016_02.sc2look=kind,seed,chunkX,chunkZ,x,y,z: prints the columns round x z). */
@@ -417,91 +433,195 @@ public class SelfCreated2HeightsTests {
 	 * pure function of x and z over this world's noise, so asking again gives the same answer; a shape's fill asks a
 	 * column's ground several times and its blocks one by one, and asking the generator each time cost the test half its
 	 * minute (about 0.2 ms a ground). Nothing of the kit's own terrain is shared: what is kept here is only ever the
-	 * generator's answer.
+	 * generator's answer. What it was asked ({@link #grounds}, {@link #surfaces}, {@link #columns}) is the unit layer's
+	 * recorded oracle ({@link #theOrderOracleRecordedWhenAsked}).
 	 */
-	static Terrain columnByColumn(Sc2RealNoise.World world) {
-		net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator g = world.generator();
-		Terrain biomes = world.terrain();
-		java.util.Map<Long, net.minecraft.world.level.NoiseColumn> columns = new java.util.concurrent.ConcurrentHashMap<>();
-		java.util.Map<Long, Integer> grounds = new java.util.concurrent.ConcurrentHashMap<>();
-		java.util.Map<Long, Integer> surfaces = new java.util.concurrent.ConcurrentHashMap<>();
-		return new Terrain() {
-			@Override
-			public int seaLevel() {
-				return g.getSeaLevel();
-			}
+	static final class ColumnByColumn implements Terrain {
+		private final Sc2RealNoise.World world;
+		final java.util.Map<Long, net.minecraft.world.level.NoiseColumn> columns = new java.util.concurrent.ConcurrentHashMap<>();
+		final java.util.Map<Long, Integer> grounds = new java.util.concurrent.ConcurrentHashMap<>();
+		final java.util.Map<Long, Integer> surfaces = new java.util.concurrent.ConcurrentHashMap<>();
 
-			@Override
-			public int minY() {
-				return world.minY();
-			}
+		ColumnByColumn(Sc2RealNoise.World world) {
+			this.world = world;
+		}
 
-			@Override
-			public int ground(int x, int z) {
-				return grounds.computeIfAbsent(ChunkPos.pack(x, z),
-						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1);
-			}
+		@Override
+		public int seaLevel() {
+			return world.generator().getSeaLevel();
+		}
 
-			@Override
-			public int surface(int x, int z) {
-				return surfaces.computeIfAbsent(ChunkPos.pack(x, z),
-						k -> g.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1);
-			}
+		@Override
+		public int minY() {
+			return world.minY();
+		}
 
-			@Override
-			public Holder<net.minecraft.world.level.biome.Biome> biome(int x, int y, int z) {
-				return biomes.biome(x, y, z);
-			}
+		@Override
+		public int ground(int x, int z) {
+			return grounds.computeIfAbsent(ChunkPos.pack(x, z), k -> world.generator().getBaseHeight(x, z,
+					net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, world.height(), world.random()) - 1);
+		}
 
-			@Override
-			public net.minecraft.world.level.block.state.BlockState block(int x, int y, int z) {
-				if (y < world.minY() || y > world.maxY()) {
-					return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
-				}
-				return columns.computeIfAbsent(ChunkPos.pack(x, z), k -> g.getBaseColumn(x, z, world.height(), world.random())).getBlock(y);
+		@Override
+		public int surface(int x, int z) {
+			return surfaces.computeIfAbsent(ChunkPos.pack(x, z), k -> world.generator().getBaseHeight(x, z,
+					net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, world.height(), world.random()) - 1);
+		}
+
+		@Override
+		public Holder<net.minecraft.world.level.biome.Biome> biome(int x, int y, int z) {
+			return world.terrain().biome(x, y, z);
+		}
+
+		@Override
+		public net.minecraft.world.level.block.state.BlockState block(int x, int y, int z) {
+			if (y < world.minY() || y > world.maxY()) {
+				return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 			}
-		};
+			return columns.computeIfAbsent(ChunkPos.pack(x, z), k -> world.generator().getBaseColumn(x, z, world.height(), world.random())).getBlock(y);
+		}
 	}
+
+	static Terrain columnByColumn(Sc2RealNoise.World world) {
+		return new ColumnByColumn(world);
+	}
+
+	/** The kind {@link #everyShapeIsTheSameWhateverOrderItsTerrainIsRead} checks live: its shape reads blocks as well as heights. */
+	static final String LIVE_ORDER_KIND = "s17";
 
 	/**
 	 * Every kind's shape made over the kit's noise terrain (which reads a chunk whole once it is asked often, in whatever
 	 * order a thread asks) is the shape made over the generator's own column reads: the same box, the same place, every
-	 * cell alike. A shape that depended on the order would build two halves of different places.
+	 * cell alike. A shape that depended on the order would build two halves of different places. Here, on the server's
+	 * own noise and its data pack's first starts (at least five kinds found), one kind live (the generator asked column
+	 * by column: about a minute for all of them); every kind's first start in the unit layer
+	 * ({@code SelfCreated2HeightsTestsUnit}), against the generator's answers recorded by
+	 * {@link #theOrderOracleRecordedWhenAsked}.
 	 */
 	@GameTest(environment = ENV, maxTicks = 2400)
 	public void everyShapeIsTheSameWhateverOrderItsTerrainIsRead(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		Sc2RealNoise.World world = Sc2RealNoise.normal(level, REAL_SEED);
-		Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
-		Map<String, Found> found = firstStarts(level, world, snapshot, 120);
+		RealStarts real = realStarts(level);
+		Found f = real.found().get(LIVE_ORDER_KIND);
+		helper.assertTrue(real.found().size() >= 5, "starts found: " + real.found().keySet());
+		helper.assertTrue(f != null, "no start of " + LIVE_ORDER_KIND + ": " + real.found().keySet());
+		Sc2Kind kind = Sc2Kind.get(f.kind());
+		com.forzacode.a1016_02.world.sc2.kit.Start start = sited(real.world(), f.structure(), kind, f.chunk(), real.snapshot()).start();
 		List<String> wrong = new ArrayList<>();
-		for (Found f : found.values()) {
-			// Its own for each kind: the generator's columns it keeps are let go with the kind.
-			Terrain plain = columnByColumn(world);
+		sameWhateverTheOrder(real.world(), kind, f.shape(), start, columnByColumn(real.world()), level.registryAccess(), wrong);
+		Snapshot.install(null);
+		helper.assertTrue(wrong.isEmpty(), "shapes differ with the order of the reads: " + wrong);
+		helper.succeed();
+	}
+
+	/**
+	 * The order check for one start: {@code cached}, the kind's shape the kit made over the world's noise terrain, against
+	 * the shape made again from {@code start} over {@code plain} (the generator's own answers): the same box, entrance,
+	 * anchor and extra, and every cell of the two filled over the noise's blocks alike. Adds what differs to {@code wrong}.
+	 */
+	static void sameWhateverTheOrder(Sc2RealNoise.World world, Sc2Kind kind, Shape cached, com.forzacode.a1016_02.world.sc2.kit.Start start, Terrain plain,
+			net.minecraft.core.RegistryAccess registries, List<String> wrong) {
+		Shape again = kind.shapes().create(start, plain);
+		if (!cached.box().equals(again.box()) || !cached.entrance().equals(again.entrance()) || !cached.anchor().equals(again.anchor())
+				|| !cached.extra().equals(again.extra())) {
+			wrong.add(kind.id() + ": " + cached.box() + " " + cached.entrance() + " / " + again.box() + " " + again.entrance());
+			return;
+		}
+		BoundingBox box = cached.box();
+		int lowest = Heights.lowest(world.height(), world.generator());
+		Overlay.Base base = NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, box.minY() - 8), Math.min(world.maxY(), box.maxY() + 8));
+		Overlay a = new Overlay(base, true);
+		Overlay b = new Overlay(base, true);
+		a.fill(cached, world.terrain(), registries, lowest, world.maxY(), Optional.empty());
+		b.fill(again, plain, registries, lowest, world.maxY(), Optional.empty());
+		if (!a.cells().equals(b.cells())) {
+			wrong.add(kind.id() + ": " + a.cells().size() + " cells / " + b.cells().size());
+		}
+	}
+
+	/**
+	 * Dev, when asked ({@code -Pask.sc2oracle=<file>}, an absolute path): the order check of every kind's first start
+	 * ({@link #everyShapeIsTheSameWhateverOrderItsTerrainIsRead} as it was whole), and what it asked of the generator
+	 * written to {@code <file>} (gzip): the unit layer's recorded oracle,
+	 * {@code src/test/resources/com/forzacode/a1016_02/world/sc2_heights_order_oracle.txt.gz}. Record it again when a
+	 * kind's shape or siting changes (the unit test says so: a read the oracle never answered).
+	 */
+	@GameTest(environment = ENV, maxTicks = 2400)
+	public void theOrderOracleRecordedWhenAsked(GameTestHelper helper) {
+		String file = System.getProperty("a1016_02.sc2oracle", "");
+		if (file.isEmpty()) {
+			helper.succeed();
+			return;
+		}
+		ServerLevel level = helper.getLevel();
+		RealStarts real = realStarts(level);
+		List<String> wrong = new ArrayList<>();
+		StringBuilder out = new StringBuilder();
+		out.append("# The generator's own answers (getBaseHeight, getBaseColumn) that the order check of every kind's first start asked, on\n");
+		out.append("# the default world's noise of seed ").append(REAL_SEED).append(" (-64..319). Recorded by SelfCreated2HeightsTests.theOrderOracleRecordedWhenAsked:\n");
+		out.append("# ./gradlew runGameTest -Ptests=SelfCreated2HeightsTests.theOrderOracleRecordedWhenAsked -Pask.sc2oracle=<this file's absolute path>\n");
+		out.append("# start <kind> <chunk x> <chunk z> <box minX minY minZ maxX maxY maxZ>; g|s <x> <z0> <values for z0, z0+1, ...> (ground,\n");
+		out.append("# surface); c <x> <z> <block id>*<count> ... (the column from -64 up, default states).\n");
+		for (Found f : real.found().values()) {
+			ColumnByColumn plain = new ColumnByColumn(real.world());
 			Sc2Kind kind = Sc2Kind.get(f.kind());
-			Shape cached = f.shape();
-			com.forzacode.a1016_02.world.sc2.kit.Start start = sited(world, f.structure(), kind, f.chunk(), snapshot).start();
-			Shape again = kind.shapes().create(start, plain);
-			if (!cached.box().equals(again.box()) || !cached.entrance().equals(again.entrance()) || !cached.anchor().equals(again.anchor())
-					|| !cached.extra().equals(again.extra())) {
-				wrong.add(f.kind() + ": " + cached.box() + " " + cached.entrance() + " / " + again.box() + " " + again.entrance());
-				continue;
-			}
-			BoundingBox box = cached.box();
-			int lowest = Heights.lowest(world.height(), world.generator());
-			Overlay.Base base = NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, box.minY() - 8), Math.min(world.maxY(), box.maxY() + 8));
-			Overlay a = new Overlay(base, true);
-			Overlay b = new Overlay(base, true);
-			a.fill(cached, world.terrain(), level.registryAccess(), lowest, world.maxY(), Optional.empty());
-			b.fill(again, plain, level.registryAccess(), lowest, world.maxY(), Optional.empty());
-			if (!a.cells().equals(b.cells())) {
-				wrong.add(f.kind() + ": " + a.cells().size() + " cells / " + b.cells().size());
+			com.forzacode.a1016_02.world.sc2.kit.Start start = sited(real.world(), f.structure(), kind, f.chunk(), real.snapshot()).start();
+			sameWhateverTheOrder(real.world(), kind, f.shape(), start, plain, level.registryAccess(), wrong);
+			BoundingBox box = f.shape().box();
+			out.append("start ").append(f.kind()).append(' ').append(f.chunk().x()).append(' ').append(f.chunk().z()).append(' ').append(box.minX()).append(' ')
+					.append(box.minY()).append(' ').append(box.minZ()).append(' ').append(box.maxX()).append(' ').append(box.maxY()).append(' ').append(box.maxZ())
+					.append('\n');
+			writeHeights(out, "g", plain.grounds);
+			writeHeights(out, "s", plain.surfaces);
+			for (Map.Entry<Long, net.minecraft.world.level.NoiseColumn> e : new TreeMap<>(plain.columns).entrySet()) {
+				out.append("c ").append(ChunkPos.getX(e.getKey())).append(' ').append(ChunkPos.getZ(e.getKey()));
+				net.minecraft.world.level.block.state.BlockState run = null;
+				int count = 0;
+				for (int y = real.world().minY(); y <= real.world().maxY() + 1; y++) {
+					net.minecraft.world.level.block.state.BlockState state = y <= real.world().maxY() ? e.getValue().getBlock(y) : null;
+					if (state != null && state != state.getBlock().defaultBlockState()) {
+						throw helper.assertionException("not a default state: " + state);
+					}
+					if (state != run && run != null) {
+						out.append(' ').append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(run.getBlock())).append('*').append(count);
+						count = 0;
+					}
+					run = state;
+					count++;
+				}
+				out.append('\n');
 			}
 		}
 		Snapshot.install(null);
-		helper.assertTrue(found.size() >= 5, "starts found: " + found.keySet());
 		helper.assertTrue(wrong.isEmpty(), "shapes differ with the order of the reads: " + wrong);
+		try (java.io.Writer w = new java.io.OutputStreamWriter(new java.util.zip.GZIPOutputStream(java.nio.file.Files.newOutputStream(java.nio.file.Path.of(file))),
+				java.nio.charset.StandardCharsets.UTF_8)) {
+			w.write(out.toString());
+		} catch (java.io.IOException e) {
+			throw helper.assertionException("writing " + file + ": " + e);
+		}
+		Sc2RealNoise.log("order oracle: " + real.found().keySet() + " written to " + file);
 		helper.succeed();
+	}
+
+	/** Heights by column, a line per run of z: {@code <tag> <x> <z0> <h(z0)> <h(z0 + 1)> ...}. */
+	private static void writeHeights(StringBuilder out, String tag, Map<Long, Integer> heights) {
+		TreeMap<Integer, TreeMap<Integer, Integer>> byX = new TreeMap<>();
+		heights.forEach((key, h) -> byX.computeIfAbsent(ChunkPos.getX(key), x -> new TreeMap<>()).put(ChunkPos.getZ(key), h));
+		byX.forEach((x, column) -> {
+			int last = Integer.MIN_VALUE;
+			for (Map.Entry<Integer, Integer> e : column.entrySet()) {
+				if (e.getKey() != last + 1) {
+					if (last != Integer.MIN_VALUE) {
+						out.append('\n');
+					}
+					out.append(tag).append(' ').append(x).append(' ').append(e.getKey());
+				}
+				out.append(' ').append(e.getValue());
+				last = e.getKey();
+			}
+			out.append('\n');
+		});
 	}
 
 	/** Dev: what a column read costs, whole and in a band round its ground (prints; with -Da1016_02.sc2cost=true). */
@@ -890,6 +1010,27 @@ public class SelfCreated2HeightsTests {
 	}
 
 	// --- helpers ---
+
+	/** The default world's noise of {@link #REAL_SEED}, its snapshot and the first start of each kind round the centres. */
+	record RealStarts(Sc2RealNoise.World world, Snapshot snapshot, Map<String, Found> found) {
+	}
+
+	private static @org.jspecify.annotations.Nullable RealStarts realStarts;
+	private static @org.jspecify.annotations.Nullable Object realStartsServer;
+
+	/**
+	 * {@link RealStarts} with R10-3's denser sets (120 candidates a centre), found once a server (server thread): the
+	 * tests that read this seed's first starts read one land, its heights shared as worldgen shares them.
+	 */
+	static RealStarts realStarts(ServerLevel level) {
+		if (realStarts == null || realStartsServer != level.getServer()) {
+			Sc2RealNoise.World world = Sc2RealNoise.normal(level, REAL_SEED);
+			Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
+			realStarts = new RealStarts(world, snapshot, java.util.Collections.unmodifiableMap(firstStarts(level, world, snapshot, 120)));
+			realStartsServer = level.getServer();
+		}
+		return realStarts;
+	}
 
 	/** A start the kit made (and vanilla's biome check would take) in this chunk, with its query and shape. */
 	record Found(String kind, Holder<Structure> structure, ChunkPos chunk, Shape shape, BoundingBox box) {
