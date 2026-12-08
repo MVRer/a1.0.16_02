@@ -179,6 +179,23 @@ dependencies {
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Unit tests (src/test, docs/DEV_WORKFLOW.md "Test layers"): plain JUnit, no server. fabric-loader-junit runs them under
+	// Fabric Loader, so Minecraft's classes (and the registries, after Bootstrap) are there when a test needs them.
+	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+// The unit layer: seconds, no game. Part of check/build like the game tests; `./gradlew test` runs it alone.
+tasks.named("test", Test) {
+	useJUnitPlatform()
+	maxHeapSize = "2g"
+	// One JVM: Minecraft's Bootstrap is paid once for the whole layer.
+	maxParallelForks = 1
+	testLogging {
+		events "failed"
+		exceptionFormat "full"
+	}
 }
 
 // Every game test run starts from a fresh test world, so no test can depend on leftovers from an earlier run.
