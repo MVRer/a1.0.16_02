@@ -13,7 +13,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import com.forzacode.a1016_02.core.Remains;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.Stage;
-import com.forzacode.a1016_02.world.live.NewScarPlacer;
 import com.forzacode.a1016_02.world.sc.WorldSc;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
@@ -77,12 +76,7 @@ public class SelfCreated3CrumbTests {
 	// --- helpers ---
 
 	private static void load(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	/** Back to the flat test world in this box (air over the grass), only what differs set. */

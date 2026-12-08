@@ -1157,12 +1157,7 @@ public class SelfCreated3DepthsTests {
 	}
 
 	static void load(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new net.minecraft.world.level.ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	static void fillLive(ServerLevel level, BoundingBox box, BlockState state) {

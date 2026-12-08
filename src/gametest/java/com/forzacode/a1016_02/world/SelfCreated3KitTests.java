@@ -84,12 +84,7 @@ public class SelfCreated3KitTests {
 	}
 
 	private static void loadChunks(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
-			}
-		}
+		TestChunks.load(level, box);
 	}
 
 	private static Holder<Structure> structure(ServerLevel level, String id) {
@@ -549,10 +544,31 @@ public class SelfCreated3KitTests {
 
 	/** A shape's fill into an overlay over the noise's own blocks, hashed cell by cell in order (stable across runs). */
 	static long fillHash(ServerLevel level, Sc2RealNoise.World world, Shape shape) {
+		return fillHash(level, world, shape, base(world, shape));
+	}
+
+	/**
+	 * The noise's own blocks a fill of {@code shape} reads: from 8 under its box to 8 over it, within the world (stone
+	 * under, air over). It reads the noise a chunk at a time as asked and keeps what it read, so fills over the same
+	 * window (the same shape filled twice, or shapes with the same box height in one world) may share one.
+	 */
+	static com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base(Sc2RealNoise.World world, Shape shape) {
 		BoundingBox box = shape.box();
 		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
-		com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base = com.forzacode.a1016_02.world.sc2.kit.NoiseVolume.base(world.generator(), world.random(),
-				Math.max(lowest, box.minY() - 8), Math.min(world.maxY(), box.maxY() + 8));
+		return com.forzacode.a1016_02.world.sc2.kit.NoiseVolume.base(world.generator(), world.random(), Math.max(lowest, box.minY() - 8),
+				Math.min(world.maxY(), box.maxY() + 8));
+	}
+
+	/** The window {@link #base} reads for {@code shape}, as one key ({@code minY} high, {@code maxY} low). */
+	static long baseKey(Sc2RealNoise.World world, Shape shape) {
+		BoundingBox box = shape.box();
+		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
+		return ((long) Math.max(lowest, box.minY() - 8) << 32) | (Math.min(world.maxY(), box.maxY() + 8) & 0xFFFFFFFFL);
+	}
+
+	/** {@link #fillHash(ServerLevel, Sc2RealNoise.World, Shape)} over a {@link #base} of this shape's window in this world. */
+	static long fillHash(ServerLevel level, Sc2RealNoise.World world, Shape shape, com.forzacode.a1016_02.world.sc2.kit.Overlay.Base base) {
+		int lowest = com.forzacode.a1016_02.world.sc2.kit.Heights.lowest(world.height(), world.generator());
 		com.forzacode.a1016_02.world.sc2.kit.Overlay overlay = new com.forzacode.a1016_02.world.sc2.kit.Overlay(base, true);
 		overlay.fill(shape, world.terrain(), level.registryAccess(), lowest, world.maxY(), Optional.empty());
 		long[] keys = overlay.cells().keySet().toLongArray();
@@ -560,8 +576,11 @@ public class SelfCreated3KitTests {
 		long hash = 1125899906842597L;
 		for (long key : keys) {
 			hash = hash * 31 + key;
-			hash = hash * 31 + overlay.cells().get(key).toString().hashCode();
+			hash = hash * 31 + STATE_HASHES.computeIfAbsent(overlay.cells().get(key), state -> state.toString().hashCode());
 		}
 		return hash;
 	}
+
+	/** A block state's {@code toString().hashCode()}, worked out once a state (states are shared, one object each). */
+	private static final java.util.Map<net.minecraft.world.level.block.state.BlockState, Integer> STATE_HASHES = new java.util.concurrent.ConcurrentHashMap<>();
 }
