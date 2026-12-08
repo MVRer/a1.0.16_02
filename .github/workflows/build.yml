@@ -58,7 +58,7 @@ jobs:
         if: failure()
         run: |
           python3 - <<'EOF'
-          import glob, xml.etree.ElementTree as ET
+          import glob, os, xml.etree.ElementTree as ET
           paths = sorted(glob.glob('build/gametest-report*.xml'))
           if not paths:
               print('no game test report')
