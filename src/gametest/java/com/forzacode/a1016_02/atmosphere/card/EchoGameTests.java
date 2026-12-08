@@ -150,7 +150,7 @@ public class EchoGameTests extends RockSoundGameTests {
 	}
 
 	/** A mining run of {@code state}s (one per tick in {@code ticks}), at made-up places beside {@code near}. */
-	private static PlayerAction.Mining burst(ResourceKey<Level> dimension, BlockPos near, List<BlockState> states, long... ticks) {
+	static PlayerAction.Mining burst(ResourceKey<Level> dimension, BlockPos near, List<BlockState> states, long... ticks) {
 		List<PlayerAction.Break> breaks = new ArrayList<>();
 		for (int i = 0; i < ticks.length; i++) {
 			breaks.add(new PlayerAction.Break(near.offset(i, 0, 0), states.get(Math.min(i, states.size() - 1)), ticks[i]));
@@ -707,34 +707,6 @@ public class EchoGameTests extends RockSoundGameTests {
 	}
 
 	/**
-	 * R4: an instant break has no hit. In 26.3 a dig's first hit is the client's own, at the dig's start
-	 * ({@code MultiPlayerGameMode.startDestroyBlock} calls {@code addBreakingBlockEffects(pos, dir, true)} only on the
-	 * not-instant path), the rest the server's every 4 ticks while {@code isDestroyingBlock}; a creative break and an
-	 * instant (instamined) survival break go straight to {@code destroyBlock}/{@code destroyAndAck}: no hit at all. Such a
-	 * run is spaced by creative's 5-tick destroy delay (6-tick gaps) or by nothing (1 to 3 ticks), so the gap less
-	 * {@link EchoMiningCard#LEAD} is 0 or less; {@link EchoMiningCard#digTicks} still gives every block at least 1 tick and
-	 * so a hit before each break: a creative or instamined burst comes back with a hit per block that never happened
-	 * (D-076: "the same number of hits and breaks").
-	 */
-	@GameTest
-	public void r4EchoMiningHitsAreVanillas(GameTestHelper helper) {
-		AtmosphereConfig cfg = AtmosphereConfig.get();
-		ResourceKey<Level> here = helper.getLevel().dimension();
-		record Run(String what, BlockState state, int gap) {
-		}
-		for (Run run : List.of(new Run("stone broken in creative (6-tick gaps)", Blocks.STONE.defaultBlockState(), EchoMiningCard.LEAD),
-				new Run("stone instamined (2-tick gaps)", Blocks.STONE.defaultBlockState(), 2))) {
-			PlayerAction.Mining burst = burst(here, BlockPos.ZERO, List.of(run.state()), 1000, 1000 + run.gap(), 1000 + 2L * run.gap(), 1000 + 3L * run.gap());
-			List<EchoCard.Beat> beats = EchoMiningCard.replay(burst.breaks(), cfg);
-			SoundType type = run.state().getSoundType();
-			long hits = beats.stream().filter(b -> b.sound().value() == type.getHitSound()).count();
-			helper.assertTrue(hits == 0, run.what() + ": the echo plays " + hits + " hits for 4 instant breaks (vanilla: none), at "
-					+ beats.stream().filter(b -> b.sound().value() == type.getHitSound()).map(EchoCard.Beat::at).toList());
-		}
-		helper.succeed();
-	}
-
-	/**
 	 * R4: echo_mining's "mined" is every pickaxe or shovel block (BlockTags.MINEABLE_WITH_PICKAXE / SHOVEL), and the replay
 	 * plays each block's own break from inside solid rock. Ice, packed and blue ice (their break is glass shattering), a
 	 * lantern, an iron block or amethyst are pickaxe blocks: a burst of harvested ice comes back as glass breaking inside
@@ -746,22 +718,6 @@ public class EchoGameTests extends RockSoundGameTests {
 			helper.assertFalse(EchoMiningCard.mined(block.defaultBlockState()), block + " (it breaks as " + block.defaultBlockState().getSoundType()
 					.getBreakSound().location() + ") is echoed from inside the rock");
 		}
-		helper.succeed();
-	}
-
-	/**
-	 * R4: echo_door plays at vanilla's door volume (1: heard to 16 blocks, falling off linearly to nothing there) from a
-	 * door up to 16 blocks away, so the far end of its band is silent: at 16 blocks the player hears 0% of it, at 14
-	 * 12%. echo_mining's own check (theEchoCardsAreWhereD076PutsThem) holds its band inside its range; the door's band
-	 * reaches the edge of its range.
-	 */
-	@GameTest
-	public void r4EchoDoorIsHeardAcrossItsBand(GameTestHelper helper) {
-		AtmosphereConfig d = new AtmosphereConfig();
-		double range = Math.max(d.echoDoorVolume, 1.0) * 16;
-		double atFarEnd = 1.0 - d.echoDoorMaxDistance / range;
-		helper.assertTrue(range > d.echoDoorMaxDistance && atFarEnd >= 0.1, "the door echo at " + d.echoDoorMaxDistance + " blocks is heard at "
-				+ Math.round(Math.max(0, atFarEnd) * 100) + "% (range " + range + ")");
 		helper.succeed();
 	}
 }

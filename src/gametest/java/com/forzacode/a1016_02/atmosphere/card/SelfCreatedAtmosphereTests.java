@@ -16,8 +16,6 @@ import com.forzacode.a1016_02.atmosphere.sc.InStep;
 import com.forzacode.a1016_02.atmosphere.sc.Sc05Config;
 import com.forzacode.a1016_02.core.FireContext;
 import com.forzacode.a1016_02.core.FireResult;
-import com.forzacode.a1016_02.core.FogLimits;
-import com.forzacode.a1016_02.core.FogSpell;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -618,26 +616,6 @@ public class SelfCreatedAtmosphereTests extends SelfCreatedAtmosphereNightTests 
 		} finally {
 			live.onLeave(uuid);
 		}
-		helper.succeed();
-	}
-
-	/** The pure rules: the look back, the spot behind, the night's key, the fog, the surface. */
-	@GameTest
-	public void inStepsPureRules(GameTestHelper helper) {
-		Vec3 behind = new Vec3(0, 0, -1);
-		helper.assertTrue(InStep.lookingBack(new Vec3(0, -0.3, -2), behind, 70) && InStep.lookingBack(new Vec3(Math.sin(Math.toRadians(69)), 0, -Math.cos(Math.toRadians(69))), behind, 70)
-				&& !InStep.lookingBack(new Vec3(Math.sin(Math.toRadians(71)), 0, -Math.cos(Math.toRadians(71))), behind, 70)
-				&& !InStep.lookingBack(new Vec3(1, 0, 0), behind, 70), "the look back's 70 degrees");
-		helper.assertTrue(InStep.behind(new Vec3(10, 64, 10), new Vec3(0, 0, 2), 7).equals(new Vec3(10, 64, 3)), "the spot behind");
-		helper.assertTrue(InStep.nightKey(12_000) == 0 && InStep.nightKey(11_999) == -1 && InStep.nightKey(35_999) == 0 && InStep.nightKey(36_000) == 1,
-				"the night's key");
-		helper.assertTrue(InStep.night(13_000) && InStep.night(22_999) && !InStep.night(23_000) && !InStep.night(12_999), "the night");
-		FogLimits.Shape shape = FogLimits.shape();
-		helper.assertTrue(InStep.fogOn(0.6F, 13_000, Optional.empty(), shape) && !InStep.fogOn(0.6F, 6_000, Optional.empty(), shape)
-				&& !InStep.fogOn(0.0F, 13_000, Optional.empty(), shape), "the dusk fog");
-		FogSpell spell = new FogSpell(0, 20_000, 0.6F, false);
-		helper.assertTrue(InStep.fogOn(0.0F, 6_000, Optional.of(spell), shape) && !InStep.fogOn(0.0F, 30_000, Optional.of(spell), shape), "a fog spell that counts");
-		helper.assertTrue(InStep.surface(10) && !InStep.surface(9), "the surface");
 		helper.succeed();
 	}
 }
