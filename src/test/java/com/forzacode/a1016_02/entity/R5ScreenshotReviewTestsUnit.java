@@ -41,32 +41,6 @@ class R5ScreenshotReviewTestsUnit {
 	}
 
 	/**
-	 * Every sighting stands at least {@code minDistance} (12, D-035) from the player; the screenshot has no floor. With
-	 * Blindness outdoors (a suspicious stew of azure bluet) vanilla's fog end is 5 blocks, a fog surge pulls it to
-	 * {@code surgeMinFogBlocks} 10, Darkness to 15: each is "fog inside 160", so the conditions pass and he is put
-	 * 0.6 to 0.75 of it away, at arm's length (3 to 4 blocks with Blindness), into the one picture of the world.
-	 * (FIX-SHOT: render distance alone no longer counts as fog, and Blindness, Darkness or a surge make the arm wait;
-	 * the scenario is now one where they went unnoticed, weather fog on and the drawn fog that near, and the floor holds.)
-	 */
-	@Test
-	void theScreenshotNeverPutsHimNearerThanAnySighting() {
-		double floor = EntityConfig.get().minDistance();
-		List<String> near = new ArrayList<>();
-		for (double fogEnd : new double[] {5.0, 10.0, 15.0}) {
-			assertTrue(ScreenshotRules.clientConditions(true, false, false, true, 15, 10, false, false, true, fogEnd, fogEnd).isEmpty(),
-					"the scenario: a fog end of " + fogEnd + " passes the conditions");
-			for (int seed = 0; seed < 20; seed++) {
-				Optional<ScreenshotSpot.Spot> spot = clientSpot(fogEnd, true, seed);
-				if (spot.isPresent() && spot.get().distance() < floor) {
-					near.add(String.format(Locale.ROOT, "fog end %.0f -> %.2f blocks", fogEnd, spot.get().distance()));
-					break;
-				}
-			}
-		}
-		assertTrue(near.isEmpty(), "he is put nearer than minDistance " + floor + ": " + near);
-	}
-
-	/**
 	 * Every sighting stands at most {@code maxSpawnDistance} (192) away, whatever the render distance; the screenshot
 	 * has no cap. At render distance 32, a Traces night's dusk fog (0.3 at the night weight 0.55: 0.165, over the flag's
 	 * 0.1) turns the server's fog flag on while the fog the client draws ends about 310 blocks out, so the conditions

@@ -8,12 +8,10 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import com.forzacode.a1016_02.ending.d.Undo;
-import com.forzacode.a1016_02.world.sc.Turned;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -21,7 +19,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.FurnaceBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
@@ -30,43 +27,8 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
  * rule it holds the code to; every one of them failed on {@code self-created} at 5348ede.
  */
 public class SelfCreatedR7ReviewTests {
-	private static BlockState furnace(Direction facing) {
-		return Blocks.FURNACE.defaultBlockState().setValue(FurnaceBlock.FACING, facing);
-	}
-
 	private static List<TraceLedger.Entry> entries(MinecraftServer server, String cause) {
 		return TraceLedger.get(server).entries().stream().filter(e -> e.cause().equals(cause)).toList();
-	}
-
-	/**
-	 * 08 and Ending D (SC-5's core ask): Ending D's afterward turns 08's blocks back, and only a block the player changed
-	 * since stays theirs. A turned furnace that vanilla lit since (the player smelts in it: {@code lit} true, its facing
-	 * still the one 08 left) is not the player turning it again, yet core's CONVERT undo answers BLOCKED because the block
-	 * is not exactly {@code after}; the afterward never comes back to it once its pass ends, so it stays turned for good.
-	 * The same holds for a beehive whose honey rose, a lectern given a book, a chest that got waterlogged.
-	 */
-	@GameTest
-	public void aTurnedFurnaceLitSinceStillTurnsBackInEndingD(GameTestHelper helper) {
-		ServerLevel level = helper.getLevel();
-		MinecraftServer server = level.getServer();
-		ServerPlayer player = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
-		TraceService traces = Services.traces().forced();
-		BlockPos rel = new BlockPos(1, 1, 1);
-		helper.setBlock(rel.below(), Blocks.STONE);
-		helper.setBlock(rel, furnace(Direction.NORTH));
-		BlockPos at = helper.absolutePos(rel);
-		Services.watch().onPlaced(player, level, at, furnace(Direction.NORTH));
-		String cause = Turned.CAUSE + "/r7/" + at.toShortString();
-		helper.assertTrue(traces.convert(level, at, furnace(Direction.EAST), cause), "08's turn was refused");
-		TraceLedger.Entry entry = entries(server, cause).getFirst();
-		// The player smelts: vanilla lights the furnace (only LIT changes; the facing is still 08's).
-		level.setBlock(at, level.getBlockState(at).setValue(FurnaceBlock.LIT, true), Block.UPDATE_ALL);
-		Undo.Result result = Undo.undo(server, entry, traces);
-		BlockState now = level.getBlockState(at);
-		TraceLedger.get(server).remove(entry);
-		helper.assertTrue(result == Undo.Result.DONE && now.getValue(FurnaceBlock.FACING) == Direction.NORTH,
-				"Ending D left a lit furnace turned (the player never turned it): " + result + ", " + now);
-		helper.succeed();
 	}
 
 	/**

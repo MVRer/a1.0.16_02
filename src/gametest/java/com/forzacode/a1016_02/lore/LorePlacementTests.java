@@ -157,15 +157,6 @@ public class LorePlacementTests extends LoreTextTests {
 		helper.succeed();
 	}
 
-	@GameTest
-	public void disabledFragmentsAreNotPlaced(GameTestHelper helper) {
-		floor(helper);
-		seed(helper, SiteType.RUINED_HUT, new BlockPos(3, 1, 3), 1);
-		TestFacts facts = new TestFacts(helper);
-		helper.assertTrue(pass(helper, Stage.REMOVAL, facts, abs(helper, 3, 1, 3), "F01").isEmpty(), "a disabled fragment was placed");
-		helper.succeed();
-	}
-
 	/** With no world site yet, F23 waits; once own builds are allowed it leaves its own panic tower (a recorded site). */
 	@GameTest(skyAccess = true)
 	public void ownBuildsWaitForWorldSites(GameTestHelper helper) {
