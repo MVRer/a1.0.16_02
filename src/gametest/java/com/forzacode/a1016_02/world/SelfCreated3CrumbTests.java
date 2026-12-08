@@ -13,7 +13,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import com.forzacode.a1016_02.core.Remains;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.Stage;
-import com.forzacode.a1016_02.world.live.NewScarPlacer;
 import com.forzacode.a1016_02.world.sc.WorldSc;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
@@ -58,14 +57,21 @@ import net.minecraft.world.phys.Vec3;
  * own chunk, a line built chunk by chunk equal to the same line built live, a line fixed once, 32b (a newcomer near, the
  * seers away: taken once a line, once a day; the seer near: not; given back by the switch), 32c (moved toward the base,
  * every block kept, never by another base or a placed block, the spur's second step, its caps), asleep neither. Each
- * test works in its own patch far out (the test world is kept between runs).
+ * test works in its own rows of one patch far out ({@link #X0}, {@link #BASE_Z}): no two tests' boxes share a chunk, and
+ * the patch is one, its rows 32 apart, so the chunks the chunk system makes and lights round every loaded box (a ring
+ * round each) are made once, not once a test. Only a box's own chunks are loaded (and 32c's land round its base).
  */
 public class SelfCreated3CrumbTests {
 	private static final String ENV = "a1016_02:world/s32";
 	static final int BASE_X = 16 * ThreadLocalRandom.current().nextInt(150_000, 190_000);
 	private static final int BASE_Z = 16 * ThreadLocalRandom.current().nextInt(150_000, 190_000);
-	/** The flat test world's grass. */
-	private static final int GRASS = -61;
+	/**
+	 * The test land's grass: the game test world's own top (sandstone from over the bedrock to y 3), so {@link #flat} only
+	 * turns its top seven blocks to dirt and grass, light for light, instead of cutting the land down to y -61 (some 64
+	 * blocks of sandstone a column taken out, the light worked out again through every block of it: what made these tests
+	 * costly). Every height in the tests is from this one.
+	 */
+	private static final int GRASS = 3;
 	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 	/** How high a patch is cleared at least (and to the land's own top where that is higher). */
 	private static final int HIGH = GRASS + 30;
@@ -74,30 +80,78 @@ public class SelfCreated3CrumbTests {
 		return BASE_X + k * 2048;
 	}
 
+	/**
+	 * The one patch's x (every line from here, 640 east). Its rows, as z offsets from {@link #BASE_Z} (each a multiple of
+	 * 32, so of 16: a row's chunk alignment is what it always was), each row's box 14 either side, so in two chunk rows of
+	 * its own: the chunk-by-chunk test 0, 64, 128; 32b 32, 96; the rises 160, 224; footing 192; sight 256; 32c 288, 352
+	 * and its base's land (x0 + 232 to x0 + 312) from 445 to 700.
+	 */
+	private static final int X0 = slotX(1);
+	private static final int ROW_SAME = 0;
+	private static final int ROW_GONE = 32;
+	private static final int ROW_RISES = 96;
+	private static final int ROW_FOOTING = 192;
+	private static final int ROW_SIGHT = 256;
+	private static final int ROW_PULL = 288;
+
 	// --- helpers ---
 
-	private static void load(ServerLevel level, BoundingBox box) {
-		for (int cx = (box.minX() >> 4) - 1; cx <= (box.maxX() >> 4) + 1; cx++) {
-			for (int cz = (box.minZ() >> 4) - 1; cz <= (box.maxZ() >> 4) + 1; cz++) {
-				level.getChunkSource().addTicketWithRadius(NewScarPlacer.TICKET, new ChunkPos(cx, cz), 0);
-				level.getChunk(cx, cz);
+	/** A box's own chunks (what a test reads or writes stays inside its boxes). */
+	private static List<ChunkPos> chunksOf(BoundingBox box) {
+		List<ChunkPos> out = new ArrayList<>();
+		for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
+			for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
+				out.add(new ChunkPos(cx, cz));
 			}
 		}
+		return out;
 	}
 
-	/** Back to the flat test world in this box (air over the grass), only what differs set. */
+	/** A box's own chunks, each kept by a ticket, loaded side by side ({@link TestChunks}). */
+	private static void load(ServerLevel level, BoundingBox box) {
+		TestChunks.load(level, chunksOf(box));
+	}
+
+	/**
+	 * Every chunk these boxes' {@link #flat} calls will load, ticketed and loaded side by side up front (made together, not
+	 * one box after another); with {@code ring}, one chunk round each box too (32c's land, where a move looks for loaded
+	 * footing).
+	 */
+	private static void prepare(ServerLevel level, List<BoundingBox> boxes, boolean ring) {
+		java.util.LinkedHashSet<ChunkPos> chunks = new java.util.LinkedHashSet<>();
+		for (BoundingBox box : boxes) {
+			chunks.addAll(ring ? TestChunks.around(box) : chunksOf(box));
+		}
+		TestChunks.load(level, new ArrayList<>(chunks));
+	}
+
+	private static void prepare(ServerLevel level, List<BoundingBox> boxes) {
+		prepare(level, boxes, false);
+	}
+
+	/** A corridor's box: {@code x0 - 24} to {@code x0 + 680}, 14 either side of {@code z0}. */
+	private static BoundingBox corridorBox(int x0, int z0) {
+		return new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14);
+	}
+
+	/**
+	 * Back to the flat test land in this box (air over the grass, dirt 6 under it), only what differs set. Read through each
+	 * column's chunk (what the level's read does inside the world), never under the world's floor (nothing can be set there).
+	 */
 	private static void flat(ServerLevel level, BoundingBox box) {
 		load(level, box);
 		BlockState air = Blocks.AIR.defaultBlockState();
 		BlockState grass = Blocks.GRASS_BLOCK.defaultBlockState();
 		BlockState dirt = Blocks.DIRT.defaultBlockState();
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		int from = Math.max(GRASS - 6, level.getMinY());
 		for (int x = box.minX(); x <= box.maxX(); x++) {
 			for (int z = box.minZ(); z <= box.maxZ(); z++) {
-				int top = Math.max(box.maxY(), level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z));
-				for (int y = GRASS - 6; y <= top; y++) {
+				net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunk(x >> 4, z >> 4);
+				int top = Math.min(level.getMaxY(), Math.max(box.maxY(), level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z)));
+				for (int y = from; y <= top; y++) {
 					BlockState want = y > GRASS ? air : y == GRASS ? grass : dirt;
-					if (level.getBlockState(at.set(x, y, z)) != want) {
+					if (chunk.getBlockState(at.set(x, y, z)) != want) {
 						level.setBlock(at, want, FLAGS);
 					}
 				}
@@ -110,10 +164,15 @@ public class SelfCreated3CrumbTests {
 		double len = Math.hypot(toward.getX() - from.getX(), toward.getZ() - from.getZ());
 		double ux = (toward.getX() - from.getX()) / len;
 		double uz = (toward.getZ() - from.getZ()) / len;
+		List<BoundingBox> boxes = new ArrayList<>();
 		for (int k = 0; k <= length; k += 12) {
 			int x = (int) Math.floor(from.getX() + 0.5 + ux * k);
 			int z = (int) Math.floor(from.getZ() + 0.5 + uz * k);
-			flat(level, new BoundingBox(x - 10, GRASS - 6, z - 10, x + 10, HIGH, z + 10));
+			boxes.add(new BoundingBox(x - 10, GRASS - 6, z - 10, x + 10, HIGH, z + 10));
+		}
+		prepare(level, boxes, true);
+		for (BoundingBox box : boxes) {
+			flat(level, box);
 		}
 	}
 
@@ -148,12 +207,20 @@ public class SelfCreated3CrumbTests {
 		return d > 180 ? 360 - d : d;
 	}
 
+	/**
+	 * What stands in the corridor (x0 to x1, 8 either side of z, from 4 under the grass to 10 over it) but the land's air,
+	 * grass and dirt, keyed by its z off {@code z} plus {@code dz}. Read through each column's chunk (the level's own read
+	 * inside the world; under the world's floor that read is air, left out either way).
+	 */
 	private static Map<BlockPos, BlockState> corridor(ServerLevel level, int x0, int x1, int z, int dz) {
 		Map<BlockPos, BlockState> out = new HashMap<>();
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		int from = Math.max(GRASS - 4, level.getMinY());
 		for (int x = x0; x <= x1; x++) {
 			for (int a = -8; a <= 8; a++) {
-				for (int y = GRASS - 4; y <= GRASS + 10; y++) {
-					BlockState s = level.getBlockState(new BlockPos(x, y, z + a));
+				net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunk(x >> 4, (z + a) >> 4);
+				for (int y = from; y <= GRASS + 10; y++) {
+					BlockState s = chunk.getBlockState(at.set(x, y, z + a));
 					if (!s.isAir() && !s.is(Blocks.GRASS_BLOCK) && !s.is(Blocks.DIRT)) {
 						out.put(new BlockPos(x, y, a + dz), s);
 					}
@@ -202,9 +269,9 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void aCrumbFindsFootingOrStepsAsideNeverByAFaceLavaOrDeepWater(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(1);
-		int z0 = BASE_Z;
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_FOOTING;
+		flat(level, corridorBox(x0, z0));
 		Line l = line("t/footing/" + x0, "s17", x0, z0, 0.0, 640);
 		Map<Integer, Spot> byD = new HashMap<>();
 		for (Spot s : l.spots()) {
@@ -271,12 +338,13 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void aCrumbTakesTheHighestFootingItMayFromVersion2(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(7);
+		int x0 = X0;
 		List<String> wrong = new ArrayList<>();
 		int[] rise = new int[2];
+		prepare(level, List.of(corridorBox(x0, BASE_Z + ROW_RISES + 64), corridorBox(x0, BASE_Z + ROW_RISES + 128)));
 		for (int v = 1; v <= 2; v++) {
-			int z0 = BASE_Z + 64 * v;
-			flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+			int z0 = BASE_Z + ROW_RISES + 64 * v;
+			flat(level, corridorBox(x0, z0));
 			Line base = line("t/rises/" + x0, "s17", x0, z0, 0.0, 640);
 			Line l = new Line(base.key() + "/" + v, base.kind(), base.x(), base.z(), base.angle(), base.length(), v, base.seed(), base.own(), base.tiers());
 			Spot mid = l.spots().stream().filter(s -> s.tier() == Tier.MID && Math.floorMod(s.x(), 16) <= 9).findFirst().orElseThrow();
@@ -320,13 +388,13 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void theNextCrumbIsInViewOnOpenLandAndAWallHidesIt(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(5);
-		int z0 = BASE_Z;
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_SIGHT;
 		List<String> wrong = new ArrayList<>();
 		for (String kind : List.of("s20", "s16", "s17")) {
 			Line l = line("t/sight/" + kind + x0, kind, x0, z0, 0.0, 640);
-			flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+			// Flat again before each kind (the first time: flat from whatever was there).
+			flat(level, corridorBox(x0, z0));
 			List<Crumb> built = new ArrayList<>(CrumbFeature.live(level, l, snapshot(new BlockPos(x0 - 100_000, 0, z0)), new Sc32Config(), List.of()));
 			CrumbData.dropPending();
 			built.sort(java.util.Comparator.comparingInt(Crumb::index));
@@ -401,11 +469,12 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void aLineBuiltChunkByChunkEqualsTheSameLineBuiltLiveAndEachChunkWritesOnlyInItself(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(2);
-		int z0 = BASE_Z;
-		int moved = 256;
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 + moved - 14, x0 + 680, HIGH, z0 + moved + 14));
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_SAME;
+		int moved = 64;
+		prepare(level, List.of(corridorBox(x0, z0), corridorBox(x0, z0 + moved), corridorBox(x0, z0 + 2 * moved)));
+		flat(level, corridorBox(x0, z0));
+		flat(level, corridorBox(x0, z0 + moved));
 		Sc32Config c = new Sc32Config();
 		Snapshot snap = snapshot(new BlockPos(x0 - 100_000, 0, z0));
 		Line one = line("t/same/a/" + x0, "s16", x0, z0, 0.0, 640);
@@ -448,7 +517,7 @@ public class SelfCreated3CrumbTests {
 		helper.assertTrue(differ.isEmpty() && a.size() == b.size(), "they differ (" + a.size() + " / " + b.size() + "): " + differ);
 		// The spawn's clearance: with the spawn 300 out on the line, nothing within 256 of it.
 		BlockPos spawn = new BlockPos(x0 + 300, GRASS, z0 + 2 * moved);
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 + 2 * moved - 14, x0 + 680, HIGH, z0 + 2 * moved + 14));
+		flat(level, corridorBox(x0, z0 + 2 * moved));
 		Line three = new Line("t/same/c/" + x0, "s16", x0, z0 + 2 * moved, 0.0, 640, one.version(), one.seed(), one.own(), one.tiers());
 		for (Crumb crumb : CrumbFeature.live(level, three, snapshot(spawn), c, List.of())) {
 			helper.assertTrue(crumb.at().distSqr(spawn) >= 255.0 * 255.0, "a crumb within the spawn's clearance: " + crumb.at());
@@ -498,9 +567,10 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void itWasRightHereTakesAPostOnceWhenTheSeersAreAwayAndGivesItBack(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(3);
-		int z0 = BASE_Z;
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_GONE;
+		prepare(level, List.of(corridorBox(x0, z0), new BoundingBox(x0 - 24, GRASS - 6, z0 + 50, x0 + 680, HIGH, z0 + 78)));
+		flat(level, corridorBox(x0, z0));
 		Sc32Config c = new Sc32Config();
 		Line l = line("t/gone/" + x0, "s17", x0, z0, 0.0, 640);
 		List<Crumb> built = CrumbFeature.live(level, l, snapshot(new BlockPos(x0 - 100_000, 0, z0)), c, List.of());
@@ -581,10 +651,12 @@ public class SelfCreated3CrumbTests {
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void itCameCloserMovesTheFarthestFarPostTowardTheBaseAndTheSpurGrows(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		int x0 = slotX(4);
-		int z0 = BASE_Z;
-		flat(level, new BoundingBox(x0 - 24, GRASS - 6, z0 - 14, x0 + 680, HIGH, z0 + 14));
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_PULL;
 		BlockPos base = new BlockPos(x0 + 300, GRASS + 1, z0 + 400);
+		prepare(level, List.of(corridorBox(x0, z0), new BoundingBox(x0 - 24, GRASS - 6, z0 + 50, x0 + 680, HIGH, z0 + 78)));
+		prepare(level, List.of(new BoundingBox(base.getX() - 64, GRASS - 6, base.getZ() - 190, base.getX() + 12, HIGH, base.getZ() + 12)), true);
+		flat(level, corridorBox(x0, z0));
 		flat(level, new BoundingBox(base.getX() - 64, GRASS - 6, base.getZ() - 190, base.getX() + 12, HIGH, base.getZ() + 12));
 		Sc32Config c = new Sc32Config();
 		c.pullPerLine = 2;
