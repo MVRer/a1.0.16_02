@@ -54,12 +54,20 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
   tests render at a fixed size and ignore focus, so the PNGs are the same). `-Pgallery.focus` brings back the old way.
   There is no headless path for the window on macOS; `./gradlew runGalleryPlans` (no window) still renders the plans.
 
+## Cost per test
+
+Every game test run writes `build/gametest-cpu.csv` (`-part<N>` per shard): per test, the server thread's CPU spent on
+it (`cpu_ms`, setup included), its ticks and its wall time on the server thread, with the run's totals (the whole
+process's CPU too) in `#` lines at the end. The JUnit report's `time` is the whole batch's wall time (vanilla runs up
+to 50 tests together), so it is not a test's cost. World generation, light and IO run on other threads and are not
+credited to a test: a test whose `wall_ms` is far above its `cpu_ms` is waiting on them.
+
 ## Shards
 
 Off by default (one server). `./gradlew runGameTest -Pshards=2` (or `build -Pshards=2`) without `-Ptests` splits the
 suite by registered class into **2 test servers that run at the same time** (`runGameTestPart2`, `runGameTestPart3`):
 less time, more heat while it runs, balanced by `gradle/gametest-weights.properties`
-(seconds per class). Reports: `build/gametest-report-part*.xml`; logs: `build/run/gameTestPart*-last/`.
+(server-thread CPU seconds per class from `build/gametest-cpu*.csv`, else batch wall seconds from the reports). Reports: `build/gametest-report-part*.xml`; logs: `build/run/gameTestPart*-last/`.
 - More than 2 shards also needs `-Pslots.servers=<n>` and `--max-workers=<n>`.
 - `-Prerun` runs the game tests again with nothing changed (with shards, `--rerun` only reaches `runGameTest` itself,
   which then runs just vanilla's `always_pass` after them).
