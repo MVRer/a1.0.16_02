@@ -77,7 +77,7 @@ class ArchiveV3TestKitUnit {
 		}
 	}
 
-	/** {@link ArchiveV3TestKit#withTerrain} over the vanilla registries. */
+	/** A siting query over the vanilla registries with the given terrain. */
 	private static Siting.Query withTerrain(ChunkPos chunk, Terrain terrain) {
 		Siting.Query q = ArchiveTestKit.query(Mc.registries(), chunk, 70, Biomes.PLAINS);
 		return new Siting.Query(chunk, terrain, q.snapshot(), q.worldSeed(), RandomSource.create(chunk.pack()), q.minY(), q.maxY());
