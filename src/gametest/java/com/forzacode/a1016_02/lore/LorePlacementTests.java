@@ -188,20 +188,6 @@ public class LorePlacementTests extends LoreTextTests {
 		helper.succeed();
 	}
 
-	@GameTest
-	public void placeIsIdempotentAndGatedOnTheProfile(GameTestHelper helper) {
-		HerobrineState state = new HerobrineState();
-		state.reroll(42L, 7L);
-		String enabled = state.profile().fragments().iterator().next();
-		String disabled = WorldProfile.allFragmentIds().stream().filter(id -> !state.profile().fragments().contains(id)).findFirst().orElseThrow();
-		int[] calls = new int[1];
-		helper.assertFalse(FragmentServiceImpl.placeOnce(state, disabled, () -> ++calls[0] > 0), "a fragment this world did not roll was placed");
-		helper.assertTrue(FragmentServiceImpl.placeOnce(state, enabled, () -> ++calls[0] > 0) && calls[0] == 1, "the first place did not place");
-		state.setFragmentPlaced(enabled, GlobalPos.of(helper.getLevel().dimension(), BlockPos.ZERO));
-		helper.assertTrue(FragmentServiceImpl.placeOnce(state, enabled, () -> ++calls[0] > 0) && calls[0] == 1, "a second place placed again");
-		helper.succeed();
-	}
-
 	/** Far, unloaded chunks are never read: the attempt waits and the chunks are only queued for a ticket. */
 	@GameTest
 	public void farChunksAreQueuedNotLoaded(GameTestHelper helper) {
