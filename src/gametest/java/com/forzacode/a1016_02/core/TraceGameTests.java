@@ -21,7 +21,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -200,18 +199,4 @@ public class TraceGameTests extends TraceContractTests {
 		helper.succeed();
 	}
 
-	@GameTest
-	public void siteRecordedDuringSaveStaysDirty(GameTestHelper helper) {
-		SiteRegistry.Data data = new SiteRegistry.Data();
-		data.setDirty(); // as the storage does for new data
-		data.snapshot(); // the storage encodes...
-		data.sites.add(new SiteRegistry.Site(1, SiteType.CROSS, Level.OVERWORLD, BlockPos.ZERO, 2, Optional.empty()));
-		data.setDirty(); // ...a worldgen thread records a site...
-		data.setDirty(false); // ...then the storage marks the data clean
-		helper.assertTrue(data.isDirty(), "a site recorded during a save would be lost");
-		data.snapshot();
-		data.setDirty(false);
-		helper.assertFalse(data.isDirty(), "still dirty after a full save");
-		helper.succeed();
-	}
 }

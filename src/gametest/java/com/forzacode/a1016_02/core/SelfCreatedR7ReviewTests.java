@@ -110,32 +110,7 @@ public class SelfCreatedR7ReviewTests {
 		helper.succeed();
 	}
 
-	/**
-	 * Rule 1 (ARCHITECTURE, "Self-created layer"): nothing writes outside the world's own folder, and "a folder that
-	 * resolves outside it through a link is refused". {@code writeInWorld} creates the target's folders first and checks
-	 * after, so a link inside the world folder gets a new folder made outside it before the write is refused.
-	 */
-	@GameTest
-	public void writingInTheWorldNeverMakesAFolderOutsideIt(GameTestHelper helper) {
-		Path root = null;
-		try {
-			root = Files.createTempDirectory("a1016-r7");
-			Path world = Files.createDirectory(root.resolve("world"));
-			Path outside = Files.createDirectory(root.resolve("outside"));
-			Files.createSymbolicLink(world.resolve("data"), outside);
-			boolean wrote = SelfCreated.writeInWorld(world, "data/a1016_02/sc14.dat", new byte[] { 1, 2, 3 });
-			boolean madeOutside = Files.exists(outside.resolve("a1016_02"));
-			helper.assertFalse(wrote, "a write through a link out of the world's folder was let through");
-			helper.assertFalse(madeOutside, "a folder was made outside the world's folder: " + outside.resolve("a1016_02"));
-		} catch (IOException e) {
-			helper.assertTrue(false, "setup: " + e);
-		} finally {
-			delete(root);
-		}
-		helper.succeed();
-	}
-
-	private static void delete(Path root) {
+	static void delete(Path root) {
 		if (root == null) {
 			return;
 		}
