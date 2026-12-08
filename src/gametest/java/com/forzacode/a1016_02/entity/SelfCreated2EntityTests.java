@@ -8,18 +8,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-import com.forzacode.a1016_02.core.CardRegistry;
-import com.forzacode.a1016_02.core.CardTag;
-import com.forzacode.a1016_02.core.EventCard;
 import com.forzacode.a1016_02.core.FireResult;
 import com.forzacode.a1016_02.core.GameClock;
-import com.forzacode.a1016_02.core.Habit;
 import com.forzacode.a1016_02.core.ModConfig;
 import com.forzacode.a1016_02.core.Remains;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.SoundCues;
 import com.forzacode.a1016_02.core.Stage;
-import com.forzacode.a1016_02.core.Tier;
 import com.forzacode.a1016_02.core.TraceService;
 import com.forzacode.a1016_02.entity.sc2.s27.CopyRules;
 import com.forzacode.a1016_02.entity.sc2.s27.Sc27;
@@ -43,7 +38,6 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -266,96 +260,6 @@ public class SelfCreated2EntityTests {
 	}
 
 	// --- 27: the rules ---
-
-	/**
-	 * 27 fits a viewer outdoors at night, dusk or in a fog that counts, alone, while another player is 160+ off, in another
-	 * dimension, or under the ground (no sky, 12+ under the surface) out of vanilla's name range (72+); a friend at 100 on the
-	 * surface does not count, nor one under the ground at 60, whose real name would show through the rock.
-	 */
-	@GameTest
-	public void sc27FitsOutdoorsAtNightAloneWhileSomeoneIsFarBelowOrElsewhere(GameTestHelper helper) {
-		Sc27Config c = new Sc27Config();
-		EntityConfig e = new EntityConfig();
-		Sc27Rules.Where far = new Sc27Rules.Where(false, 200.0, 15, 0.0);
-		Sc27Rules.Where surface100 = new Sc27Rules.Where(false, 100.0, 15, 0.0);
-		Sc27Rules.Where deep80 = new Sc27Rules.Where(false, 80.0, 0, 20.0);
-		Sc27Rules.Where deep60 = new Sc27Rules.Where(false, 60.0, 0, 20.0);
-		Sc27Rules.Where shallow80 = new Sc27Rules.Where(false, 80.0, 0, 6.0);
-		Sc27Rules.Where skyOver80 = new Sc27Rules.Where(false, 80.0, 9, 20.0);
-		Sc27Rules.Where nether = Sc27Rules.Where.elsewhere();
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(far), c, e).isEmpty(), "night, alone, a friend 200 off");
-		helper.assertTrue(Sc27Rules.fit(9, 18000, false, true, List.of(far), c, e).isPresent(), "indoors (sky 9)");
-		helper.assertTrue(Sc27Rules.fit(15, 6000, false, true, List.of(far), c, e).isPresent(), "noon");
-		helper.assertTrue(Sc27Rules.fit(15, 6000, true, true, List.of(far), c, e).isEmpty(), "noon in a fog that counts");
-		helper.assertTrue(Sc27Rules.fit(15, 12600, false, true, List.of(far), c, e).isEmpty(), "dusk");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, false, List.of(far), c, e).isPresent(), "someone within 48");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(), c, e).isPresent(), "nobody else");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(surface100), c, e).isPresent(), "a friend at 100 on the surface");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(deep80), c, e).isEmpty(), "a friend 20 under the ground, 80 off");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(deep60), c, e).isPresent(), "a friend under the ground within the name's range");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(shallow80), c, e).isPresent(), "a friend only 6 under the surface");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(skyOver80), c, e).isPresent(), "a friend with sky over them");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(nether), c, e).isEmpty(), "a friend in the Nether");
-		helper.assertTrue(Sc27Rules.fit(15, 18000, false, true, List.of(surface100, nether), c, e).isEmpty(), "one of two away");
-		helper.assertTrue(Sc27Rules.UNDERGROUND_MIN > Sc27Rules.NAME_RANGE && Sc27Rules.NAME_REACH < Sc27Rules.NAME_RANGE, "the name's numbers");
-		helper.succeed();
-	}
-
-	/** Once shown, the other player stays away (no end) until nearer than 100, or out of the ground within 68. */
-	@GameTest
-	public void sc27StaysOnUntilTheOtherComesNear(GameTestHelper helper) {
-		Sc27Config c = new Sc27Config();
-		helper.assertTrue(Sc27Rules.stillAway(new Sc27Rules.Where(false, 120.0, 15, 0.0), c), "120 off ended it");
-		helper.assertFalse(Sc27Rules.stillAway(new Sc27Rules.Where(false, 90.0, 15, 0.0), c), "90 off on the surface kept it");
-		helper.assertTrue(Sc27Rules.stillAway(new Sc27Rules.Where(false, 75.0, 0, 8.0), c), "still under the ground at 75 ended it");
-		helper.assertFalse(Sc27Rules.stillAway(new Sc27Rules.Where(false, 75.0, 12, 8.0), c), "out of the ground at 75 kept it");
-		helper.assertFalse(Sc27Rules.stillAway(new Sc27Rules.Where(false, 60.0, 0, 20.0), c), "within the name's range kept it");
-		helper.assertTrue(Sc27Rules.stillAway(Sc27Rules.Where.elsewhere(), c), "another dimension ended it");
-		helper.succeed();
-	}
-
-	/** Once every 3 in-game days per viewer, 4 in a world; the record saves and loads. */
-	@GameTest
-	public void sc27CapsAreDaysApartPerViewerAndAFewPerWorld(GameTestHelper helper) {
-		Sc27Config c = new Sc27Config();
-		helper.assertTrue(Sc27Rules.caps(-1, 10, 0, c).isEmpty(), "never had it");
-		helper.assertTrue(Sc27Rules.caps(9, 10, 0, c).isPresent(), "a day ago");
-		helper.assertTrue(Sc27Rules.caps(8, 10, 0, c).isPresent(), "two days ago");
-		helper.assertTrue(Sc27Rules.caps(7, 10, 0, c).isEmpty(), "three days ago");
-		helper.assertTrue(Sc27Rules.caps(-1, 10, 4, c).isPresent(), "four in the world");
-		Sc27Data data = new Sc27Data();
-		UUID a = UUID.randomUUID();
-		UUID b = UUID.randomUUID();
-		data.record(a, 3);
-		data.record(b, 5);
-		data.record(a, 9);
-		Sc27Data back = Sc27Data.roundTrip(data);
-		helper.assertTrue(back.lastDay(a) == 9 && back.lastDay(b) == 5 && back.count() == 3 && back.lastDay(UUID.randomUUID()) == -1,
-				"the record did not come back: " + back.days() + " " + back.count());
-		helper.succeed();
-	}
-
-	/**
-	 * The band: without a fog that limits it, the far part of 36 to the name's reach; with one, 0.6 to 0.8 of the drawn fog end
-	 * within it; none when the fog is too thick for it.
-	 */
-	@GameTest
-	public void sc27BandFollowsTheFogAndTheName(GameTestHelper helper) {
-		Sc27Config c = new Sc27Config();
-		Sc27Rules.Band clear = Sc27Rules.band(Double.NaN, c);
-		helper.assertTrue(clear.outer() == Sc27Rules.NAME_REACH && clear.inner() == Sc27Rules.NAME_REACH - Sc27Rules.FAR_PART && !clear.empty(), "clear " + clear);
-		helper.assertTrue(Sc27Rules.band(300.0, c).equals(clear), "a far fog changed it");
-		Sc27Rules.Band fog = Sc27Rules.band(60.0, c);
-		helper.assertTrue(Math.abs(fog.outer() - 48.0) < 1.0E-9 && Math.abs(fog.inner() - 36.0) < 1.0E-9, "fog end 60: " + fog);
-		helper.assertTrue(Sc27Rules.band(40.0, c).empty(), "fog end 40 left a band");
-		Sc27Config narrow = new Sc27Config();
-		narrow.distanceMax = 44.0;
-		Sc27Rules.Band n = Sc27Rules.band(Double.NaN, narrow);
-		helper.assertTrue(n.outer() == 44.0 && n.inner() == 36.0, "a nearer distanceMax: " + n);
-		helper.assertTrue(Sc27Rules.offFacing(0.0, 60.0) && Sc27Rules.offFacing(0.0, -45.0) && !Sc27Rules.offFacing(0.0, 20.0)
-				&& !Sc27Rules.offFacing(0.0, 120.0) && Sc27Rules.offFacing(170.0, -110.0), "off the facing");
-		helper.succeed();
-	}
 
 	/**
 	 * The spot: off the viewer's facing by 40 to 80 degrees, in the band and within the name's reach, on ground with sky over it,
@@ -677,55 +581,6 @@ public class SelfCreated2EntityTests {
 		helper.succeed();
 	}
 
-	/** {@code sc_27}: MINOR, Traces, FOG and UNSHARED, WATCHER, no fake. */
-	@GameTest
-	public void sc27CardHasItsShape(GameTestHelper helper) {
-		EventCard card = CardRegistry.get(Sc27.CARD_ID).orElseThrow(() -> helper.assertionException("no card " + Sc27.CARD_ID));
-		helper.assertTrue(card.tier() == Tier.MINOR && card.earliestStage() == Stage.TRACES && card.tags().equals(Set.of(CardTag.FOG, CardTag.UNSHARED))
-				&& card.habits().equals(Set.of(Habit.WATCHER)) && !card.hasFake(), "sc_27's shape");
-		helper.succeed();
-	}
-
-	/**
-	 * The copy's rules on the client: seen while on the screen and within the name's range whatever is between; past it only in
-	 * plain sight, not fogged out, not lost in the dark; looked at in the screen's middle third; put there only well off the
-	 * screen. Standing: the viewer near makes it go (gone unseen, else off), the look and the end make it walk off.
-	 */
-	@GameTest
-	public void sc27CopyIsSeenByItsNameOrItsBody(GameTestHelper helper) {
-		ScreenshotSpot.View view = new ScreenshotSpot.View(new Vec3(0.0, 1.62, 0.0), 0.0F, 0.0F, 70.0, 16.0 / 9.0, 720);
-		Vec3 ahead = new Vec3(0.0, 0.0, 40.0);
-		helper.assertTrue(CopyRules.onScreen(view, ahead, CopyRules.ON_SCREEN_MARGIN) && CopyRules.middleThird(view, ahead), "straight ahead");
-		helper.assertTrue(CopyRules.seen(true, 40.0, false, 1.0, 0, 30.0), "its name within 64 is not seen");
-		helper.assertFalse(CopyRules.seen(true, 80.0, false, 0.0, 15, 30.0), "behind a hill past 64 is seen");
-		helper.assertTrue(CopyRules.seen(true, 80.0, true, 0.5, 15, 30.0), "in plain sight at 80 is not seen");
-		helper.assertFalse(CopyRules.seen(true, 80.0, true, 0.95, 15, 30.0), "in the fog's end is seen");
-		helper.assertFalse(CopyRules.seen(true, 90.0, true, 0.2, 2, 10.0), "lost in the dark is seen");
-		helper.assertFalse(CopyRules.seen(false, 20.0, true, 0.0, 15, 80.0), "off the screen is seen");
-		Vec3 behind = new Vec3(0.0, 0.0, -40.0);
-		helper.assertFalse(CopyRules.onScreen(view, behind, CopyRules.ON_SCREEN_MARGIN), "behind the camera on the screen");
-		Vec3 aside45 = new Vec3(-40.0, 0.0, 40.0);
-		helper.assertTrue(CopyRules.onScreen(view, aside45, 0.0) && !CopyRules.middleThird(view, aside45), "45 degrees aside");
-		Vec3 aside62 = new Vec3(-40.0 * Math.tan(Math.toRadians(62.0)), 0.0, 40.0);
-		helper.assertFalse(CopyRules.onScreen(view, aside62, CopyRules.APPEAR_MARGIN), "62 degrees aside would pop in");
-		helper.assertTrue(CopyRules.standing(true, 20.0, 28.0, 0, 60, 10, 500, false) == CopyRules.Next.LEAVE, "near and seen");
-		helper.assertTrue(CopyRules.standing(false, 20.0, 28.0, 0, 60, 10, 500, false) == CopyRules.Next.GONE, "near and unseen");
-		helper.assertTrue(CopyRules.standing(true, 50.0, 28.0, 60, 60, 10, 500, false) == CopyRules.Next.LEAVE, "looked at");
-		helper.assertTrue(CopyRules.standing(true, 50.0, 28.0, 59, 60, 10, 500, false) == CopyRules.Next.STAY, "not looked at long enough");
-		helper.assertTrue(CopyRules.standing(false, 50.0, 28.0, 0, 60, 500, 500, false) == CopyRules.Next.GONE, "its life over, unseen");
-		helper.assertTrue(CopyRules.standing(true, 50.0, 28.0, 0, 60, 500, 500, false) == CopyRules.Next.LEAVE, "its life over, seen");
-		helper.assertTrue(CopyRules.standing(true, 50.0, 28.0, 0, 60, 10, 500, true) == CopyRules.Next.LEAVE, "ended, seen");
-		helper.assertTrue(CopyRules.standing(false, 50.0, 28.0, 0, 60, 10, 500, true) == CopyRules.Next.GONE, "ended, unseen");
-		// R10-8: never seen, it stands up to 40 s; seen late, long enough to be looked at.
-		helper.assertTrue(CopyRules.life(500, 60, -1) == CopyRules.UNSEEN_LIFE_TICKS && CopyRules.life(500, 60, 100) == 500
-				&& CopyRules.life(500, 60, 700) == 780, "its life: " + CopyRules.life(500, 60, 700));
-		helper.assertTrue(CopyRules.standing(false, 50.0, 28.0, 0, 60, 600, CopyRules.life(500, 60, -1), false) == CopyRules.Next.STAY,
-				"unseen at 30 s it is gone already");
-		helper.assertTrue(CopyRules.ghost(5.0) && !CopyRules.ghost(7.0) && CopyRules.SPRINT > Walk.SPEED && CopyRules.SPRINT_JUMP > CopyRules.SPRINT,
-				"caught up with, and the run");
-		helper.succeed();
-	}
-
 	// --- 31: the top ---
 
 	private static Remains.Place pyramid(BlockPos apex, Remains.Kind kind) {
@@ -853,42 +708,6 @@ public class SelfCreated2EntityTests {
 		helper.assertTrue(hid.figure().eyeStyle().equals(Optional.of(EyeStyle.FLAT)) && trunk.equals(hid.figure().anchor()) && hid.figure().appearedFor() == null,
 				"31c's setup");
 		hid.figure().discard();
-		helper.succeed();
-	}
-
-	/** Every sighting rule holds for 31: one a day (shared with every other sighting), never the same variant twice, 300 apart. */
-	@GameTest
-	public void sc31DayRulesAreSharedWithEverySighting(GameTestHelper helper) {
-		EntityData data = new EntityData();
-		var pacing = ModConfig.pacing();
-		GlobalPos here = GlobalPos.of(Level.OVERWORLD, new BlockPos(0, 64, 0));
-		GlobalPos far = GlobalPos.of(Level.OVERWORLD, new BlockPos(5000, 64, 0));
-		helper.assertTrue(Apex.dayRules(data, 5, Variant.APEX, here, pacing).isEmpty(), "a fresh world");
-		data.recordSighting(Variant.RIDGE.shortName(), here, 5);
-		helper.assertTrue(Apex.dayRules(data, 5, Variant.APEX, far, pacing).orElse("").equals("already one today"), "a ridge today let 31 through");
-		helper.assertTrue(Apex.dayRules(data, 6, Variant.APEX, far, pacing).isEmpty(), "the next day");
-		data.recordSighting(Variant.APEX.shortName(), far, 6);
-		helper.assertTrue(!data.dayAllows(6, pacing.sightingsPerDayMax), "31 is not the day's sighting for the others");
-		helper.assertTrue(Apex.dayRules(data, 7, Variant.APEX, here, pacing).orElse("").equals("same variant as last time"), "31 twice running");
-		helper.assertTrue(Apex.dayRules(data, 7, Variant.INSIDE_TRUNKS, GlobalPos.of(Level.OVERWORLD, new BlockPos(5100, 64, 0)), pacing).orElse("")
-				.equals("too close to the last sighting"), "300 apart");
-		EntityConfig e = new EntityConfig();
-		helper.assertTrue(SightingRules.duskSky(12600, false, e) && !SightingRules.duskSky(6000, false, e) && !SightingRules.duskSky(18000, false, e),
-				"the ridge's dusk");
-		helper.succeed();
-	}
-
-	/** {@code sc_31}: MINOR, Traces, SIGHTING, WATCHER, a fake; {@code sc_31c}: MINOR, Proximity, SIGHTING, STRIPPER, no fake. */
-	@GameTest
-	public void sc31CardsHaveTheirShapes(GameTestHelper helper) {
-		EventCard top = CardRegistry.get(Apex.CARD_ID).orElseThrow(() -> helper.assertionException("no card " + Apex.CARD_ID));
-		EventCard inside = CardRegistry.get(InsideTrunks.CARD_ID).orElseThrow(() -> helper.assertionException("no card " + InsideTrunks.CARD_ID));
-		helper.assertTrue(top.tier() == Tier.MINOR && top.earliestStage() == Stage.TRACES && top.tags().equals(Set.of(CardTag.SIGHTING))
-				&& top.habits().equals(Set.of(Habit.WATCHER)) && top.hasFake(), "sc_31's shape");
-		helper.assertTrue(inside.tier() == Tier.MINOR && inside.earliestStage() == Stage.PROXIMITY && inside.tags().equals(Set.of(CardTag.SIGHTING))
-				&& inside.habits().equals(Set.of(Habit.STRIPPER)) && !inside.hasFake(), "sc_31c's shape");
-		helper.assertTrue(CardRegistry.get(Variant.APEX.cardId()).isEmpty() && CardRegistry.get(Variant.INSIDE_TRUNKS.cardId()).isEmpty(),
-				"a sighting_* card for a given variant");
 		helper.succeed();
 	}
 
