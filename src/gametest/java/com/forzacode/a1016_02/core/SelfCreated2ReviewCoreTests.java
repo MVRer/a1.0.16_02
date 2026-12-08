@@ -90,6 +90,19 @@ public class SelfCreated2ReviewCoreTests {
 	}
 
 	/**
+	 * The wait for a far column's chunk: entity-ticking by its tickets and its entities loaded (the two conditions these
+	 * tests waited for before, one after the other). In real time, as the test server ticks faster than its chunks load,
+	 * but through {@link FarPatches}: its first ticks of waiting block nothing, so a column that is ready in a few costs
+	 * the other tests of the batch nothing; before, a 30 s {@code managedBlock} up front held the server thread (and every
+	 * test sharing the batch) for as long as the chunk system took.
+	 */
+	private static Runnable columnLoaded(GameTestHelper helper, ServerLevel level, BlockPos column) {
+		net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(column.getX() >> 4, column.getZ() >> 4);
+		return FarPatches.until(helper, () -> level.isPositionEntityTicking(column) && level.areEntitiesActuallyLoadedAndTicking(chunk),
+				"loading: the column at " + column);
+	}
+
+	/**
 	 * R12-4: a client that quits reaches Fabric's DISCONNECT on the network thread. Nothing of the watch runs there: the
 	 * leave waits for the server thread's next turn, and its PARTICIPATION false fires there, once, the player still listed.
 	 */
@@ -182,11 +195,7 @@ public class SelfCreated2ReviewCoreTests {
 		BlockPos column = FAR.offset(160, 0, 0);
 		level.setChunkForced(column.getX() >> 4, column.getZ() >> 4, true);
 		level.getChunk(column.getX() >> 4, column.getZ() >> 4);
-		helper.startSequence().thenExecute(() -> {
-			long until = net.minecraft.util.Util.getMillis() + 30_000L;
-			level.getServer().managedBlock(() -> level.isPositionEntityTicking(column) || net.minecraft.util.Util.getMillis() > until);
-		}).thenWaitUntil(() -> helper.assertTrue(level.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(column.getX() >> 4,
-				column.getZ() >> 4)), "loading")).thenExecute(() -> {
+		helper.startSequence().thenWaitUntil(columnLoaded(helper, level, column)).thenExecute(() -> {
 			int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column.getX(), column.getZ());
 			BlockPos floor = new BlockPos(column.getX(), y, column.getZ());
 			BlockPos from = floor.offset(0, 0, 3);
@@ -239,12 +248,7 @@ public class SelfCreated2ReviewCoreTests {
 		BlockPos column = FAR.offset(64, 0, 0);
 		level.setChunkForced(column.getX() >> 4, column.getZ() >> 4, true);
 		level.getChunk(column.getX() >> 4, column.getZ() >> 4);
-		helper.startSequence().thenExecute(() -> {
-			// In real time (at most 30 s): the test server ticks faster than its chunks load (as the hunts' patches wait).
-			long until = net.minecraft.util.Util.getMillis() + 30_000L;
-			level.getServer().managedBlock(() -> level.isPositionEntityTicking(column) || net.minecraft.util.Util.getMillis() > until);
-		}).thenWaitUntil(() -> helper.assertTrue(level.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(column.getX() >> 4, column.getZ() >> 4)),
-				"loading")).thenExecute(() -> {
+		helper.startSequence().thenWaitUntil(columnLoaded(helper, level, column)).thenExecute(() -> {
 			int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, column.getX(), column.getZ());
 			BlockPos home = new BlockPos(column.getX(), y, column.getZ());
 			BlockPos put = home.offset(6, 0, 3);
