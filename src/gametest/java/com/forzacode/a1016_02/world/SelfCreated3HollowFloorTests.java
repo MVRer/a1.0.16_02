@@ -464,13 +464,12 @@ public class SelfCreated3HollowFloorTests {
 	 * {@code per} eastward, at most {@code rise} (stone under grass), {@code half} each way. Returns the flat's top.
 	 */
 	private static int slope(ServerLevel level, int cx, int cz, int half, int per, int rise) {
-		List<ChunkPos> chunks = new ArrayList<>();
 		for (int x = (cx - half - 16) >> 4; x <= (cx + half + 16) >> 4; x++) {
 			for (int z = (cz - half - 16) >> 4; z <= (cz + half + 16) >> 4; z++) {
-				chunks.add(new ChunkPos(x, z));
+				level.getChunkSource().addTicketWithRadius(com.forzacode.a1016_02.world.live.NewScarPlacer.TICKET, new ChunkPos(x, z), 0);
+				level.getChunk(x, z);
 			}
 		}
-		TestChunks.load(level, chunks);
 		int base = Edges.top(level, cx, cz);
 		int flags = net.minecraft.world.level.block.Block.UPDATE_CLIENTS | net.minecraft.world.level.block.Block.UPDATE_KNOWN_SHAPE | 512;
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
