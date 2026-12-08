@@ -38,6 +38,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/self-created' }}
+      # Maven Central answers 429 when several jobs download at once: fetch the build's dependencies with retries first,
+      # so a rate limit never fails (or reruns) the tests themselves.
+      - name: dependencies (with retries)
+        run: |
+          chmod +x ./gradlew
+          for i in 1 2 3 4; do ./gradlew compileJava compileGametestJava compileTestJava && exit 0; echo "retry $i in $((i * 30)) s"; sleep $((i * 30)); done
+          exit 1
       - name: jar and unit tests
         run: chmod +x ./gradlew && ./gradlew assemble test
       - name: capture build artifacts
@@ -73,6 +80,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: true
+      # Maven Central answers 429 when several jobs download at once: fetch the build's dependencies with retries first,
+      # so a rate limit never fails (or reruns) the tests themselves.
+      - name: dependencies (with retries)
+        run: |
+          chmod +x ./gradlew
+          for i in 1 2 3 4; do ./gradlew compileJava compileGametestJava compileTestJava && exit 0; echo "retry $i in $((i * 30)) s"; sleep $((i * 30)); done
+          exit 1
       - name: game tests
         run: chmod +x ./gradlew && ./gradlew runGameTest -Pshard=${{ matrix.shard }}/2
       # The game test log only says how many tests failed; the names and messages are in the JUnit report.
