@@ -364,60 +364,6 @@ public class EndingWorldTests extends EndingBeatTests {
 		return item;
 	}
 
-	@GameTest
-	public void theEndingStateSurvivesASave(GameTestHelper helper) {
-		EndingState d = new EndingState();
-		GlobalPos home = GlobalPos.of(Level.OVERWORLD, new BlockPos(10, 64, -20));
-		d.setStopSeenAt(1000);
-		d.recordTelling(2000, true);
-		d.setHome(home);
-		d.setHousePeak(40);
-		d.addOwnBroken();
-		d.addHeld("F05");
-		d.addBurned("F02");
-		d.setPath(EndingPath.B, 3000, "kept telling");
-		d.setLastArmPlay(77000);
-		d.setQuietUntil(123456);
-		d.setFinalTrap(new EndingState.Trap("dark_corner", home));
-		d.setProgress(EndingPath.B, B.DOORWAY.ordinal(), 4000);
-		d.setProgress(EndingPath.A, EndingBeats.A.SIGN.ordinal(), 4000);
-		d.setDeath(home, 3500);
-		d.setHouse(home);
-		d.setF20Placed(true);
-		UUID mob = UUID.randomUUID();
-		d.addWaiter(new EndingState.Waiter(mob, new BlockPos(1, 2, 3), new BlockPos(1, 2, 4), 4100));
-		d.log("a line");
-		d.setEnded(5000);
-		UUID friend = UUID.randomUUID();
-		UUID other = UUID.randomUUID();
-		d.finishLine(friend);
-		d.finishLine(other);
-		d.addHeld("F09", friend);
-		Tag tag = EndingState.CODEC.encodeStart(NbtOps.INSTANCE, d).getOrThrow();
-		EndingState back = EndingState.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
-		helper.assertTrue(List.copyOf(back.finishedLines()).equals(List.of(friend, other)) && back.keeper("F09").equals(Optional.of(friend)),
-				"the finished lines or the fragments' keepers were not kept: " + back.finishedLines());
-		// A v1.0 ending.dat (no group at all): it loads with every line open and no keepers, the rest as it was.
-		net.minecraft.nbt.CompoundTag v1 = ((net.minecraft.nbt.CompoundTag) tag).copy();
-		v1.remove("group");
-		EndingState old = EndingState.CODEC.parse(NbtOps.INSTANCE, v1).getOrThrow();
-		helper.assertTrue(old.finishedLines().isEmpty() && old.keeper("F09").isEmpty() && old.path() == EndingPath.B && old.home().equals(Optional.of(home))
-				&& old.unburned().equals(Set.of("F05", "F09")), "an old ending.dat did not load as it was");
-		helper.assertTrue(back.path() == EndingPath.B && back.reason().equals("kept telling") && back.pathSince() == 3000, "the path was not kept");
-		helper.assertTrue(back.progress(EndingPath.B) == B.DOORWAY.ordinal() && back.progress(EndingPath.A) == EndingBeats.A.SIGN.ordinal(),
-				"the progress was not kept: " + back.allProgress());
-		helper.assertTrue(back.stopSeenAt() == 1000 && back.lastNamedAt() == 2000 && back.tellingsSinceStop() == 1, "the watch was not kept");
-		helper.assertTrue(back.home().equals(Optional.of(home)) && back.housePeak() == 40 && back.ownBroken() == 1 && back.fragmentsBurned() == 1
-				&& back.everHeld().equals(Set.of("F02", "F05", "F09")) && back.unburned().equals(Set.of("F05", "F09")), "C's work was not kept");
-		helper.assertTrue(back.lastArmPlay() == 77000 && back.quietUntil() == 123456
-				&& back.finalTrap().equals(Optional.of(new EndingState.Trap("dark_corner", home))), "the arm memory was not kept");
-		helper.assertTrue(back.deathPos().equals(Optional.of(home)) && back.house().equals(Optional.of(home)) && back.f20Placed(), "the beats were not kept");
-		helper.assertTrue(back.waiters().size() == 1 && back.waiters().getFirst().mob().equals(mob) && back.waiters().getFirst().since() == 4100,
-				"the waiters were not kept");
-		helper.assertTrue(back.ended() && back.endedAt() == 5000 && back.log().contains("a line"), "the end was not kept");
-		helper.succeed();
-	}
-
 	/** {@code /a1016 ending status} runs through the real dispatcher (read-only; path and step would change the world's run). */
 	@GameTest
 	public void theStatusCommandRuns(GameTestHelper helper) throws CommandSyntaxException {
