@@ -300,7 +300,9 @@ public class SelfCreated3KitTests {
 		MinecraftServer server = level.getServer();
 		int x0 = 3_100_000;
 		int z0 = -3_100_000;
-		BoundingBox area = new BoundingBox(x0 - 48, level.getMinY(), z0 - 48, x0 + 96, level.getMaxY(), z0 + 64);
+		// The land the test touches and no more (TestChunks adds a ring of chunks round it, for the light at its edges): the
+		// ground read 20 west, the hill (40 round x0 + 40, z0 + 8), the sea to z0 + 63, the edge's cells 15 out to the west.
+		BoundingBox area = new BoundingBox(x0 - 20, level.getMinY(), z0 - 32, x0 + 80, level.getMaxY(), z0 + 63);
 		loadChunks(level, area);
 		int g = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x0 - 20, z0);
 		GalleryProps.hill(level, new BlockPos(x0 + 40, g, z0 + 8), 40, 18);
