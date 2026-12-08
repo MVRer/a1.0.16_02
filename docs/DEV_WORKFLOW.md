@@ -54,9 +54,34 @@ and `-Pslots.windows=<n>` change the limits for one build (CI never waits: it ru
   tests render at a fixed size and ignore focus, so the PNGs are the same). `-Pgallery.focus` brings back the old way.
   There is no headless path for the window on macOS; `./gradlew runGalleryPlans` (no window) still renders the plans.
 
+## Test layers
+
+A test lives in the lowest layer that can check it. Starting a game test server costs seconds and a world costs minutes,
+so a check that needs neither doesn't pay for them.
+
+| Layer | Where | Runs with | Needs | Cost |
+|---|---|---|---|---|
+| 1. Logic | `src/test` | `./gradlew test` | nothing from Minecraft, or only plain classes (BlockPos, Vec3...) | milliseconds |
+| 2. Registries | `src/test` + `testing.Mc` | `./gradlew test` | blocks, items, entity types, codecs, vanilla data registries, the mod's registered content (`Mc.boot()`), its initializer (`Mc.mod()`) | ~3 s once per run |
+| 3. World | `src/gametest` | `./gradlew runGameTest` | a level, blocks placed, entities, players, ticks, chunks, worldgen, the mod's datapack (data/) | a server; minutes for the suite |
+
+- Write logic as plain functions of their inputs (seed in, result out) and test it in layer 1. A random choice takes its
+  seed or `RandomSource` as an argument, so the test is deterministic.
+- Property checks: `testing.Sweep` runs a check over many seeded inputs, the same on every run; a failure names its case.
+- Unit tests may use the game tests' helpers and fixtures (`src/gametest` is on their classpath).
+- A unit test moved down from a game test class `X` goes in `XUnit` in the same package, with every assertion kept.
+- The unit layer's JVM takes a machine-wide slot (at most 2, `-Pslots.units=<n>`), like the test servers.
+
+## CI
+
+`.github/workflows/build.yml`, sized to the free minutes: it runs on pull requests, on pushes to `main` and
+`self-created`, and by hand (with a "quick" switch: jar and unit tests only). A push to any other branch runs nothing, so
+a commit never runs twice as push and PR; tags never run (releases are built locally by `tools/release.sh`); docs-only
+changes don't run; a newer push cancels the run still going. Gradle and Loom's Minecraft setup are cached.
+
 ## What runs where
 
-- `./gradlew build` compiles, builds the jar and runs **the whole server suite** (`runGameTest` is wired into `check`).
+- `./gradlew build` compiles, builds the jar and runs **the unit tests and the whole server suite** (`test` and `runGameTest` are wired into `check`).
   CI (`.github/workflows/build.yml`) runs exactly that on every push. Nothing was taken out of it.
 - The client game tests (the gallery, the real-terrain runs) open a window and are never part of `build`.
 

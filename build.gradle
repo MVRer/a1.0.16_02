@@ -416,6 +416,19 @@ def slotUser = { String name -> "${name} in ${projectDir}".toString() }
 		doLast { serverSlot.get().release() }
 	}
 }
+// The unit layer's JVM (2 GB): at most 2 at a time on this machine, so several worktrees can't pile them up.
+def unitSlot = gradle.sharedServices.registerIfAbsent("a1016UnitSlot", MachineSlots) {
+	parameters.lockDir.set(slotDir)
+	parameters.kind.set("unit")
+	parameters.slots.set(providers.gradleProperty("slots.units").map { it as Integer }.orElse(2))
+	maxParallelUsages = 1
+}
+tasks.named("test") {
+	def who = slotUser("test")
+	usesService(unitSlot)
+	doFirst { unitSlot.get().acquire(who) }
+	doLast { unitSlot.get().release() }
+}
 ["runClientGameTest", "runDevGallery"].each { name ->
 	def who = slotUser(name)
 	tasks.named(name) {
