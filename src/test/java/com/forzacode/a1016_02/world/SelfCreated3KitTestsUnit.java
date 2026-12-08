@@ -21,6 +21,12 @@ import org.junit.jupiter.api.Test;
 
 /** Unit tests moved down from {@link SelfCreated3KitTests} (no world needed). */
 class SelfCreated3KitTestsUnit {
+	/** The registries for every test here (the marker's placement class needs them too, run alone or first). */
+	@org.junit.jupiter.api.BeforeAll
+	static void boot() {
+		Mc.boot();
+	}
+
 	/**
 	 * Every kind is decided in Alone (no stage gate by default), never before the world spawn is known, never within its
 	 * R0 of the origin or the world spawn; a stage raised by hand is still honoured; the configs' new numbers.
