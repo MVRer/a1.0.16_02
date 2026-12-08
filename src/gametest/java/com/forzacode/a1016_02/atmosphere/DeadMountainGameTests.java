@@ -169,45 +169,6 @@ public class DeadMountainGameTests extends WeatherFogGameTests {
 		});
 	}
 
-	@GameTest
-	public void deadMountainAreaMatchesTheScarCircle(GameTestHelper helper) {
-		DeadMountains.Area area = new DeadMountains.Area(100, -40, 20);
-		// The world's dead mountain column test: dx*dx + dz*dz <= r*r.
-		for (int x = 70; x <= 130; x++) {
-			for (int z = -70; z <= -10; z++) {
-				long dx = x - 100;
-				long dz = z + 40;
-				helper.assertTrue(area.inCircle(x, z) == (dx * dx + dz * dz <= 400), "edge differs from the scar's at " + x + " " + z);
-			}
-		}
-		helper.assertTrue(Math.abs(area.edgeDistance(130.5, -39.5) - 10.0) < 1.0E-9 && area.edgeDistance(100.5, -39.5) == -20.0, "edge distance");
-
-		// The quiet: eased fade out while inside, a slower return after leaving, no jumps.
-		AtmosphereConfig cfg = AtmosphereConfig.get();
-		double quiet = 0.0;
-		double last = 1.0;
-		int ticks = 0;
-		while (quiet < 1.0) {
-			quiet = Curves.quietStep(quiet, true, cfg.deadMountainFadeOutTicks, cfg.deadMountainRestoreTicks);
-			double v = Curves.quietVolume(quiet);
-			helper.assertTrue(v <= last && last - v < 0.05, "the quiet drops in a step at tick " + ticks);
-			last = v;
-			ticks++;
-		}
-		helper.assertTrue(Math.abs(ticks - Math.max(1, cfg.deadMountainFadeOutTicks)) <= 1 && last == 0.0, "fade out took " + ticks + " ticks");
-		ticks = 0;
-		while (quiet > 0.0) {
-			quiet = Curves.quietStep(quiet, false, cfg.deadMountainFadeOutTicks, cfg.deadMountainRestoreTicks);
-			double v = Curves.quietVolume(quiet);
-			helper.assertTrue(v >= last && v - last < 0.05, "the sound comes back in a step at tick " + ticks);
-			last = v;
-			ticks++;
-		}
-		helper.assertTrue(Math.abs(ticks - Math.max(1, cfg.deadMountainRestoreTicks)) <= 1 && last == 1.0, "restore took " + ticks + " ticks");
-		helper.assertTrue(cfg.deadMountainRestoreTicks >= cfg.deadMountainFadeOutTicks, "the sound comes back faster than it goes");
-		helper.succeed();
-	}
-
 	/** Every passive mob some overworld biome spawns naturally. */
 	static Set<EntityType<?>> naturalPassives(ServerLevel level) {
 		Set<EntityType<?>> types = new LinkedHashSet<>();

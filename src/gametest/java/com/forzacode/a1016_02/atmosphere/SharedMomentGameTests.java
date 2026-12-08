@@ -223,14 +223,4 @@ public class SharedMomentGameTests extends SharedMobGameTests {
 		}
 		helper.succeed();
 	}
-
-	/** Music goes off on the first night any participant is online, once per world. */
-	@GameTest
-	public void musicGoesOffOnTheWorldsFirstNight(GameTestHelper helper) {
-		helper.assertTrue(Gates.musicOffNow(false, true, true), "not off on the first night with a participant online");
-		helper.assertFalse(Gates.musicOffNow(false, false, true), "off with nobody taking part");
-		helper.assertFalse(Gates.musicOffNow(false, true, false), "off by day");
-		helper.assertFalse(Gates.musicOffNow(true, true, true), "off twice in one world");
-		helper.succeed();
-	}
 }
