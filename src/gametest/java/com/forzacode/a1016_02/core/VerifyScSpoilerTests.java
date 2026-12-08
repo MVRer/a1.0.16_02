@@ -33,11 +33,7 @@ import com.forzacode.a1016_02.world.sc.TorchTrail;
 import com.forzacode.a1016_02.world.sc.Tracks;
 import com.forzacode.a1016_02.world.sc.Turned;
 import com.forzacode.a1016_02.world.sc.WhereHeStood;
-import com.google.gson.Gson;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.annotations.SerializedName;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -197,17 +193,17 @@ public class VerifyScSpoilerTests {
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})
-	private static Object read(JsonObject sections, String name, Section section) {
+	static Object read(JsonObject sections, String name, Section section) {
 		return ModConfig.readSection(sections, name, (Class) section.type(), (Supplier) section.fresh());
 	}
 
 	@SuppressWarnings({"unchecked", "rawtypes"})
-	private static Object section(String name, Section section) {
+	static Object section(String name, Section section) {
 		return ModConfig.section(name, (Class) section.type(), (Supplier) section.fresh());
 	}
 
 	/** Why this key may not be written, or null. */
-	private static String keyRefusal(String key) {
+	static String keyRefusal(String key) {
 		if (PLAIN_KEYS.contains(key)) {
 			return null;
 		}
@@ -218,182 +214,8 @@ public class VerifyScSpoilerTests {
 		return OPAQUE.matcher(key).matches() ? null : "not opaque";
 	}
 
-	@GameTest
-	public void noConfigFieldNamesTheThing(GameTestHelper helper) throws IOException {
-		Gson gson = new Gson();
-		List<String> named = new ArrayList<>();
-		for (Map.Entry<String, Section> entry : sections().entrySet()) {
-			JsonObject written = gson.toJsonTree(read(new JsonObject(), entry.getKey(), entry.getValue())).getAsJsonObject();
-			for (String key : written.keySet()) {
-				String why = keyRefusal(key);
-				if (why != null) {
-					named.add(entry.getKey() + "." + key + " (" + why + ")");
-				}
-			}
-		}
-		// The file this server wrote, once every section of the layer was read (as the game reads it: each is written back
-		// then, so a file left by an older build holds the new keys too).
-		for (Map.Entry<String, Section> entry : sections().entrySet()) {
-			section(entry.getKey(), entry.getValue());
-		}
-		Path file = FabricLoader.getInstance().getConfigDir().resolve("a1016_02.json");
-		if (Files.isRegularFile(file)) {
-			JsonElement root = JsonParser.parseString(Files.readString(file));
-			JsonObject sections = root.isJsonObject() && root.getAsJsonObject().get("sections") instanceof JsonObject s ? s : new JsonObject();
-			for (String name : sections.keySet()) {
-				if (!name.equals("sc") && !name.matches("sc\\d\\d")) {
-					continue;
-				}
-				helper.assertTrue(sections().containsKey(name), "the section " + name + " is not held to D-080 here (a second-wave section's class is ScNNConfig"
-						+ " in its sc2 package; a first-wave one is listed in sections())");
-				if (sections.get(name) instanceof JsonObject section) {
-					for (String key : section.keySet()) {
-						String why = keyRefusal(key);
-						if (why != null) {
-							named.add(file.getFileName() + ": " + name + "." + key + " (" + why + ")");
-						}
-					}
-				}
-			}
-		}
-		helper.assertTrue(named.isEmpty(), named.size() + " config keys name the thing (D-080): " + named);
-		helper.succeed();
-	}
-
-	/**
-	 * A dev config from before the keys were opaque keeps every hand edit: each old key's value (changed from its default)
-	 * is read into its field, the section is at its version, and only the new keys are written back (none of the old).
-	 */
-	@GameTest
-	public void everyOldKeyIsCarriedToItsNewKey(GameTestHelper helper) throws ReflectiveOperationException {
-		Gson gson = new Gson();
-		List<String> wrong = new ArrayList<>();
-		for (Map.Entry<String, Section> entry : sections().entrySet()) {
-			Section s = entry.getValue();
-			if (s.opaqueFrom() == 0) {
-				continue;
-			}
-			Object defaults = s.fresh().get();
-			JsonObject old = new JsonObject();
-			old.addProperty("version", s.opaqueFrom() - 1);
-			Map<Field, Object> edited = new LinkedHashMap<>();
-			List<Field> newer = new ArrayList<>();
-			for (Field field : s.type().getFields()) {
-				SerializedName named = field.getAnnotation(SerializedName.class);
-				if (Modifier.isStatic(field.getModifiers()) || field.getName().equals("version")) {
-					continue;
-				}
-				if (s.newer().contains(field.getName())) {
-					// Added after the keys were made opaque: no key from before, and an old file reads it at its default.
-					if (named == null || named.alternate().length != 0) {
-						wrong.add(entry.getKey() + "." + field.getName() + " is newer than its opaque step but has " + (named == null ? "no letter" : "an old key"));
-					} else {
-						newer.add(field);
-					}
-					continue;
-				}
-				if (named == null || named.alternate().length == 0) {
-					wrong.add(entry.getKey() + "." + field.getName() + " has no key from before");
-					continue;
-				}
-				Object value = edit(field.get(defaults));
-				edited.put(field, value);
-				old.add(named.alternate()[0], gson.toJsonTree(value));
-			}
-			if (newer.size() != s.newer().size()) {
-				wrong.add(entry.getKey() + ": newer fields " + s.newer() + ", found " + newer.stream().map(Field::getName).toList());
-			}
-			JsonObject file = new JsonObject();
-			file.add(entry.getKey(), old);
-			Object read = read(file, entry.getKey(), s);
-			if (s.type().getField("version").getInt(read) != s.current()) {
-				wrong.add(entry.getKey() + " at version " + s.type().getField("version").getInt(read) + ", not " + s.current());
-			}
-			JsonObject writtenNewer = gson.toJsonTree(read).getAsJsonObject();
-			for (Field field : newer) {
-				if (!same(field.get(read), field.get(defaults))) {
-					wrong.add(entry.getKey() + "." + field.getName() + " " + gson.toJson(field.get(read)) + " from a file without it, not its default");
-				}
-				if (!writtenNewer.has(field.getAnnotation(SerializedName.class).value())) {
-					wrong.add(entry.getKey() + " wrote " + writtenNewer.keySet() + " without " + field.getName());
-				}
-			}
-			for (Map.Entry<Field, Object> e : edited.entrySet()) {
-				Object now = e.getKey().get(read);
-				if (!same(now, e.getValue())) {
-					wrong.add(entry.getKey() + "." + e.getKey().getName() + " " + gson.toJson(now) + ", the hand edit was " + gson.toJson(e.getValue()));
-				}
-			}
-			JsonObject written = gson.toJsonTree(read).getAsJsonObject();
-			for (Field field : edited.keySet()) {
-				SerializedName named = field.getAnnotation(SerializedName.class);
-				if (written.has(named.alternate()[0]) || !written.has(named.value())) {
-					wrong.add(entry.getKey() + " wrote " + written.keySet() + " for " + field.getName());
-				}
-			}
-			// Read again (a file already upgraded): the same values.
-			JsonObject again = new JsonObject();
-			again.add(entry.getKey(), written);
-			Object twice = read(again, entry.getKey(), s);
-			for (Map.Entry<Field, Object> e : edited.entrySet()) {
-				if (!same(e.getKey().get(twice), e.getValue())) {
-					wrong.add(entry.getKey() + "." + e.getKey().getName() + " lost on the second read");
-				}
-			}
-		}
-		helper.assertTrue(wrong.isEmpty(), wrong.size() + " wrong: " + wrong);
-		helper.succeed();
-	}
-
-	/**
-	 * SC2-0a: the second wave's words are held in every form the checks read (a log line's words, a literal's letters, a
-	 * key's camelCase parts, plurals and -ed), Iris's "shader pack" is not a word of the layer, and a dropped generic
-	 * word is not held; an sc2 section is found by itself (none exists before the wave's features).
-	 */
-	@GameTest
-	public void theSecondWavesWordsAreHeld(GameTestHelper helper) {
-		helper.assertTrue("pyramid".equals(namedIn("[a1016] {}: the pyramid at {}", false)), "a log line's word");
-		helper.assertTrue("wolves".equals(namedIn("[a1016] calmed 3 wolves", false)), "a plural listed as itself");
-		helper.assertTrue("hunt".equals(namedIn("[a1016] hunted for 40 s", false)), "a word with -ed");
-		helper.assertTrue("ring".equals(namedIn("noring", true)) && "apex".equals(namedIn("toapex", true)), "a word inside a literal");
-		helper.assertTrue("hunt".equals(namedWord("huntSecondsMax")) && "follower".equals(namedWord("followerDays")), "a key's part");
-		helper.assertTrue("map".equals(namedIn("[a1016] the map changed", false)) && "book".equals(namedIn("[a1016] 2 books moved", false)), "a generic word");
-		helper.assertTrue(namedIn("[a1016] Iris is loaded; a shader pack counts as in use", false) == null, "Iris's shader pack counted as a word of the layer");
-		helper.assertTrue(namedIn("[a1016] could not read the file", false) == null && SC2_DROPPED.contains("file"), "a dropped word is held");
-		for (List<String> list : List.of(SC2, SC2_GENERIC)) {
-			for (String word : list) {
-				helper.assertTrue(word.equals(namedIn("[a1016] " + word, false)), "'" + word + "' is not held");
-			}
-		}
-		for (Map.Entry<String, Section> entry : secondWave().entrySet()) {
-			helper.assertTrue(entry.getKey().matches("sc\\d\\d") && entry.getValue().opaqueFrom() == 0, "an sc2 section: " + entry.getKey());
-		}
-		helper.succeed();
-	}
-
-	/**
-	 * R3-S: round 3's words are held in every form the checks read, as the second wave's are; a word watched by hand is
-	 * not held. The config, commands and log checks above read them through {@link #LISTS}.
-	 */
-	@GameTest
-	public void theThirdRoundsWordsAreHeld(GameTestHelper helper) {
-		helper.assertTrue("crumb".equals(namedIn("[a1016] {}: 3 crumbs at {}", false)), "a plural");
-		helper.assertTrue("glitch".equals(namedIn("[a1016] glitched", false)) && "awake".equals(namedIn("[a1016] awaked", false)), "a word with -ed");
-		helper.assertTrue(namedIn("lostbreadcrumb", true) != null && "summit".equals(namedIn("nosummit", true)), "a word inside a literal");
-		helper.assertTrue("fault".equals(namedWord("faultEdge")) && "edition".equals(namedWord("editionsMax")), "a key's part");
-		for (List<String> list : List.of(SC3, SC3_GENERIC)) {
-			for (String word : list) {
-				helper.assertTrue(word.equals(namedIn("[a1016] " + word, false)), "'" + word + "' is not held");
-			}
-		}
-		for (String word : SC3_WATCHED) {
-			helper.assertTrue(namedIn("[a1016] " + word, false) == null, "a watched word is held: " + word);
-		}
-		helper.succeed();
-	}
-
 	/** A hand edit of a default: a number one more (half more for a fraction), a flag flipped, a time an hour on, each stage's chance up. */
-	private static Object edit(Object value) {
+	static Object edit(Object value) {
 		return switch (value) {
 			case Integer i -> i + 1;
 			case Long l -> l + 1;
@@ -408,7 +230,7 @@ public class VerifyScSpoilerTests {
 		};
 	}
 
-	private static boolean same(Object a, Object b) {
+	static boolean same(Object a, Object b) {
 		if (a instanceof double[] x && b instanceof double[] y) {
 			return Arrays.equals(x, y);
 		}
@@ -438,77 +260,6 @@ public class VerifyScSpoilerTests {
 		helper.succeed();
 	}
 
-	/**
-	 * The SC-7 row's spoiler grep on the log: no INFO, WARN or ERROR line of the layer names a feature. The layer's lines
-	 * are those in its {@code sc} packages and in its files outside them ({@link #LAYER_FILES}), and any line anywhere whose
-	 * strings name an {@code sc} id; each call's format and every string in it are held to the list, word by word.
-	 */
-	@GameTest
-	public void noLogLineOfTheLayerNamesAFeature(GameTestHelper helper) throws IOException {
-		Path sources = sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found from " + Paths.get("").toAbsolutePath());
-		List<String> named = new ArrayList<>();
-		int lines = 0;
-		try (Stream<Path> files = Files.walk(sources)) {
-			for (Path file : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
-				String rel = sources.relativize(file).toString().replace('\\', '/');
-				boolean layer = rel.contains("/sc/") || rel.contains("/sc2/") || LAYER_FILES.contains(rel);
-				String text = Files.readString(file);
-				Matcher call = LOG_CALL.matcher(text);
-				while (call.find()) {
-					List<String> strings = strings(text, call.end());
-					if (!layer && strings.stream().noneMatch(s -> SC_ID.matcher(s).find())) {
-						continue;
-					}
-					lines++;
-					for (String s : strings) {
-						String word = namedInLog(s);
-						if (word != null) {
-							int line = (int) text.substring(0, call.start()).chars().filter(c -> c == '\n').count() + 1;
-							named.add(rel + ":" + line + " \"" + s + "\" ('" + word + "')");
-						}
-					}
-				}
-			}
-		}
-		helper.assertTrue(lines >= 30, "only " + lines + " log lines of the layer were found in " + sources);
-		helper.assertTrue(named.isEmpty(), named.size() + " log lines of the layer name a feature (D-080): " + named);
-		helper.succeed();
-	}
-
-	/**
-	 * R13-6: no INFO, WARN or ERROR line of the second wave gives a position (a stack moved between two bases, a spot in
-	 * the rock: the evidence that it was the mod); where is at DEBUG. The dev-only galleries aside.
-	 */
-	@GameTest
-	public void noLogLineOfTheSecondWaveGivesAPosition(GameTestHelper helper) throws IOException {
-		Path sources = sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found from " + Paths.get("").toAbsolutePath());
-		List<String> placed = new ArrayList<>();
-		int lines = 0;
-		try (Stream<Path> files = Files.walk(sources)) {
-			for (Path file : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
-				String rel = sources.relativize(file).toString().replace('\\', '/');
-				if (!rel.contains("/sc2/") || rel.contains("Gallery")) {
-					continue;
-				}
-				String text = Files.readString(file);
-				Matcher call = LOG_CALL.matcher(text);
-				while (call.find()) {
-					lines++;
-					String args = arguments(text, call.end());
-					if (args.contains("toShortString") || args.contains("getX()") || args.contains("blockPosition()")) {
-						int line = (int) text.substring(0, call.start()).chars().filter(c -> c == '\n').count() + 1;
-						placed.add(rel + ":" + line);
-					}
-				}
-			}
-		}
-		helper.assertTrue(lines >= 10, "only " + lines + " log lines of the second wave were found in " + sources);
-		helper.assertTrue(placed.isEmpty(), placed.size() + " log lines of the second wave give a position at INFO or above: " + placed);
-		helper.succeed();
-	}
-
 	/** The text of the call's arguments whose list starts at {@code from} (just past its open parenthesis). */
 	static String arguments(String text, int from) {
 		int depth = 1;
@@ -530,43 +281,6 @@ public class VerifyScSpoilerTests {
 			}
 		}
 		return text.substring(from);
-	}
-
-	/**
-	 * R13-5: no WARN or ERROR line of the layer hands its throwable to the logger, whose frames would print the layer's class
-	 * names into latest.log: the layer's go through {@code ScLog} (its line, the exception's neutral name; the trace at
-	 * DEBUG). The layer's lines as {@link #noLogLineOfTheLayerNamesAFeature} finds them; {@link #THROWN_PENDING} aside.
-	 */
-	@GameTest
-	public void noWarnOrErrorOfTheLayerHandsItsThrowableToTheLogger(GameTestHelper helper) throws IOException {
-		helper.assertTrue(thrownLast("A1016_02.LOGGER.error(\"[a1016] s2: {} failed\", kind, e);", 0) && !thrownLast("LOGGER.warn(\"[a1016] x {}\", e.toString());", 0)
-				&& thrownLast("LOGGER.error(\"[a1016] x\", new IllegalStateException(\"y\"));", 0), "the rule's own check");
-		Path sources = sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found");
-		List<String> found = new ArrayList<>();
-		int calls = 0;
-		try (Stream<Path> files = Files.walk(sources)) {
-			for (Path file : files.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
-				String rel = sources.relativize(file).toString().replace('\\', '/');
-				boolean layer = rel.contains("/sc/") || rel.contains("/sc2/") || LAYER_FILES.contains(rel);
-				String text = Files.readString(file);
-				Matcher call = LOGGER_WARN.matcher(text);
-				while (call.find()) {
-					List<String> strings = strings(text, call.end());
-					if (!layer && strings.stream().noneMatch(s -> SC_ID.matcher(s).find())) {
-						continue;
-					}
-					calls++;
-					if (thrownLast(text, call.start()) && !THROWN_PENDING.contains(rel)) {
-						int line = (int) text.substring(0, call.start()).chars().filter(c -> c == '\n').count() + 1;
-						found.add(rel + ":" + line);
-					}
-				}
-			}
-		}
-		helper.assertTrue(calls >= 5, "only " + calls + " WARN and ERROR lines of the layer were found");
-		helper.assertTrue(found.isEmpty(), found.size() + " WARN or ERROR lines of the layer hand their throwable to the logger (use ScLog): " + found);
-		helper.succeed();
 	}
 
 	/**
@@ -671,9 +385,9 @@ public class VerifyScSpoilerTests {
 			"com/forzacode/a1016_02/entity/mixin/client/WorldListEntryMixin.java", "com/forzacode/a1016_02/lore/client/WorldListMarks.java",
 			"com/forzacode/a1016_02/lore/mixin/SeedCommandMixin.java", "com/forzacode/a1016_02/lore/mixin/client/LevelSummaryMixin.java");
 	/** A log call at INFO or above: the logger's own, or the layer's {@code ScLog} (R13-5). */
-	private static final Pattern LOG_CALL = Pattern.compile("(?:LOGGER|ScLog)\\s*\\.\\s*(info|warn|error)\\s*\\(");
+	static final Pattern LOG_CALL = Pattern.compile("(?:LOGGER|ScLog)\\s*\\.\\s*(info|warn|error)\\s*\\(");
 	/** A WARN or ERROR straight to the logger. */
-	private static final Pattern LOGGER_WARN = Pattern.compile("LOGGER\\s*\\.\\s*(warn|error)\\s*\\(");
+	static final Pattern LOGGER_WARN = Pattern.compile("LOGGER\\s*\\.\\s*(warn|error)\\s*\\(");
 	/** A last argument that is the caught exception (a throwable logs its frames). */
 	private static final Pattern THROWN_ARG = Pattern.compile("(e|ex|t|th|err|error|exception|thrown|cause|failure)|new\\s+[\\w.]*(Exception|Error)\\s*\\(.*");
 	/**
@@ -687,7 +401,7 @@ public class VerifyScSpoilerTests {
 	 */
 	static final List<String> LOG_NOUNS = List.of("held", "sound", "pixel", "formed", "of them");
 	/** An sc id in a log string: {@code sc_04}, {@code sc04}, {@code sc 04}, {@code sc:} or {@code sc off}. */
-	private static final Pattern SC_ID = Pattern.compile("\\bsc(_?\\d\\d|\\b)");
+	static final Pattern SC_ID = Pattern.compile("\\bsc(_?\\d\\d|\\b)");
 
 	/** The string literals of the call whose argument list starts at {@code from} (just past its open parenthesis). */
 	static List<String> strings(String text, int from) {

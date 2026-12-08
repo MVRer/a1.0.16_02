@@ -1,25 +1,15 @@
 package com.forzacode.a1016_02.core;
 
-import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -29,33 +19,6 @@ import net.minecraft.world.phys.Vec3;
  * reach package-private setters.
  */
 public class CoreGameTests extends HeKnowsCoreTests {
-	@GameTest
-	public void profileRollIsDeterministic(GameTestHelper helper) {
-		Set<WorldProfile> distinct = new HashSet<>();
-		for (long seed = -200; seed < 300; seed++) {
-			long salt = seed * 0x5DEECE66DL + 11;
-			WorldProfile a = WorldProfile.roll(seed, salt);
-			WorldProfile b = WorldProfile.roll(seed, salt);
-			helper.assertTrue(a.equals(b), "roll is not deterministic for seed " + seed);
-			helper.assertTrue(a.fragments().containsAll(WorldProfile.FIXED_FRAGMENTS), "missing fixed fragments: " + a.fragments());
-			int rolled = a.fragments().size() - WorldProfile.FIXED_FRAGMENTS.size();
-			helper.assertTrue(rolled >= WorldProfile.ROLLED_MIN && rolled <= WorldProfile.ROLLED_MAX, "rolled " + rolled + " fragments");
-			WorldProfile.DEPENDENCIES.forEach((id, deps) -> {
-				if (a.fragments().contains(id)) {
-					helper.assertTrue(a.fragments().containsAll(deps), id + " without " + deps);
-				}
-			});
-			helper.assertTrue(a.habits().size() == 2, "habits " + a.habits());
-			if (seed == 42) {
-				for (long other = 0; other < 20; other++) {
-					distinct.add(WorldProfile.roll(seed, other));
-				}
-			}
-		}
-		helper.assertTrue(distinct.size() > 1, "different salts gave the same profile (D-008)");
-		helper.succeed();
-	}
-
 	@GameTest
 	public void outOfViewBehindWallNotInFront(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
@@ -136,14 +99,4 @@ public class CoreGameTests extends HeKnowsCoreTests {
 		helper.succeed();
 	}
 
-	/** An old config file that still has the retired pacing keys (sightingMinDistance, stareSeconds) loads without errors. */
-	@GameTest
-	public void oldConfigWithRetiredPacingKeysLoads(GameTestHelper helper) {
-		String old = "{\"devFastMode\": false, \"devFastDivisor\": 60, \"pacing\": {\"sightingMinDistance\": 30, \"sightingMinSpacing\": 250,"
-				+ " \"sightingsPerDayMax\": 1, \"stareSeconds\": 2.5}, \"sections\": {}}";
-		ModConfig parsed = ModConfig.parse(old);
-		helper.assertTrue(parsed != null && parsed.pacing != null, "old config did not parse");
-		helper.assertTrue(parsed.pacing.sightingMinSpacing == 250 && parsed.pacing.sightingsPerDayMax == 1, "kept keys were not read");
-		helper.succeed();
-	}
 }

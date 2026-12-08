@@ -1,7 +1,5 @@
 package com.forzacode.a1016_02.core;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -9,16 +7,10 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
-import net.fabricmc.fabric.api.gametest.v1.GameTest;
-
-import net.minecraft.gametest.framework.GameTestHelper;
 
 /**
  * SC2-0a, the side rule (D-098, docs/SELF_CREATED_2.md, "Network and sync"): a dedicated server never loads a client
@@ -45,136 +37,6 @@ public class VerifySc2SideTests {
 	static final Set<String> HUNT_DECLARED = Set.of("com/forzacode/a1016_02/core/MobTamper.java", "com/forzacode/a1016_02/atmosphere/mob/MobTamperImpl.java");
 	/** A call (or a declaration) of a method named {@code hunt}. */
 	private static final Pattern HUNT_CALL = Pattern.compile("(?<![\\w$])hunt\\s*\\(");
-
-	@GameTest
-	public void noClassOutsideTheClientPackagesNamesAClientClass(GameTestHelper helper) throws IOException {
-		Path sources = VerifyScSpoilerTests.sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found");
-		// The rule catches what it should (and not a comment).
-		helper.assertTrue(clientNamed("import net.minecraft.client.Minecraft;\nclass A {}").equals(List.of("net.minecraft.client.")), "an import");
-		helper.assertTrue(clientNamed("class A { Object m = net.minecraft.client.Minecraft.getInstance(); }").size() == 1, "a name written out");
-		helper.assertTrue(clientNamed("/** {@link net.minecraft.client.Minecraft} */ class A { String s = \"//\"; } // net.minecraft.client.X").isEmpty(),
-				"a comment counted");
-		helper.assertTrue(clientNamed("import com.forzacode.a1016_02.entity.client.sc2.s27.S27Client;\nclass A {}").equals(List.of(MOD_CLIENT_NAME)),
-				"the mod's own client class");
-		helper.assertTrue(clientNamed("import com.mojang.renderpearl.X;\nclass A {}").equals(List.of("com.mojang.renderpearl.")), "a client package of 26.3");
-		helper.assertTrue(clientNamed("import com.forzacode.a1016_02.entity.sc2.s27.Sc27;\nclass A {}").isEmpty(), "a common class of the mod");
-		helper.assertTrue(isClientPackage("com/forzacode/a1016_02/entity/client/sc2/EntitySc2Client.java")
-				&& isClientPackage("com/forzacode/a1016_02/atmosphere/mixin/client/FogRendererMixin.java")
-				&& !isClientPackage("com/forzacode/a1016_02/atmosphere/mob/MobTamperImpl.java")
-				&& !isClientPackage("com/forzacode/a1016_02/debug/gallery/clientish/Shot.java"), "the client packages");
-
-		List<String> found = new ArrayList<>();
-		int files = 0;
-		try (Stream<Path> walk = Files.walk(sources)) {
-			for (Path file : walk.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
-				String rel = rel(sources, file);
-				files++;
-				if (isClientPackage(rel)) {
-					continue;
-				}
-				for (String name : clientNamed(Files.readString(file))) {
-					found.add(rel + " names " + name);
-				}
-			}
-		}
-		helper.assertTrue(files > 300, "only " + files + " source files under " + sources);
-		helper.assertTrue(found.isEmpty(), found.size() + " classes outside the client packages name a client class (a dedicated server would crash): " + found);
-		helper.succeed();
-	}
-
-	@GameTest
-	public void everyClientMixinAndEntrypointIsOnTheClientSide(GameTestHelper helper) throws IOException {
-		Path sources = VerifyScSpoilerTests.sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found");
-		Path resources = sources.getParent().resolve("resources");
-		List<String> wrong = new ArrayList<>();
-		int configs = 0;
-		try (Stream<Path> walk = Files.list(resources)) {
-			for (Path json : walk.filter(p -> p.getFileName().toString().endsWith(".mixins.json")).sorted().toList()) {
-				configs++;
-				JsonObject config = JsonParser.parseString(Files.readString(json)).getAsJsonObject();
-				String pkg = config.get("package").getAsString();
-				Set<String> client = names(config, "client");
-				Set<String> common = names(config, "mixins");
-				common.addAll(names(config, "server"));
-				for (String mixin : common) {
-					if (isClientPackage((pkg + "." + mixin).replace('.', '/') + ".java")) {
-						wrong.add(json.getFileName() + ": " + mixin + " is in a client package but not on the client side");
-					}
-				}
-				for (String mixin : client) {
-					if (!isClientPackage((pkg + "." + mixin).replace('.', '/') + ".java")) {
-						wrong.add(json.getFileName() + ": client mixin " + mixin + " is not in a client package");
-					}
-				}
-			}
-		}
-		helper.assertTrue(configs >= 10, "only " + configs + " mixin configs in " + resources);
-
-		JsonObject mod = JsonParser.parseString(Files.readString(resources.resolve("fabric.mod.json"))).getAsJsonObject();
-		JsonObject entrypoints = mod.getAsJsonObject("entrypoints");
-		for (String entry : names(entrypoints, "client")) {
-			if (!isClientPackage(entry.replace('.', '/') + ".java")) {
-				wrong.add("fabric.mod.json: client entrypoint " + entry + " is not in a client package");
-			}
-		}
-		for (String entry : names(entrypoints, "main")) {
-			if (isClientPackage(entry.replace('.', '/') + ".java")) {
-				wrong.add("fabric.mod.json: main entrypoint " + entry + " is in a client package");
-			}
-		}
-		helper.assertTrue(wrong.isEmpty(), wrong.size() + " wrong: " + wrong);
-		helper.succeed();
-	}
-
-	/**
-	 * R12-43: a mixin that serves only the dev gallery never applies in a release (entity's config plugin), so a release
-	 * client neither carries it nor breaks on it; every other mixin applies as listed.
-	 */
-	@GameTest
-	public void theGallerysOwnMixinsApplyOnlyInDevelopment(GameTestHelper helper) throws IOException {
-		Path sources = VerifyScSpoilerTests.sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found");
-		JsonObject config = JsonParser.parseString(Files.readString(sources.getParent().resolve("resources/a1016_02.entity.mixins.json"))).getAsJsonObject();
-		String plugin = com.forzacode.a1016_02.entity.EntityMixinPlugin.class.getName();
-		helper.assertTrue(config.has("plugin") && config.get("plugin").getAsString().equals(plugin), "no plugin: " + config.get("plugin"));
-		Set<String> listed = names(config, "client");
-		listed.addAll(names(config, "mixins"));
-		for (String devOnly : com.forzacode.a1016_02.entity.EntityMixinPlugin.DEV_ONLY) {
-			helper.assertTrue(listed.stream().anyMatch(m -> m.endsWith(devOnly)), "not listed: " + devOnly);
-		}
-		for (String mixin : listed) {
-			String name = config.get("package").getAsString() + "." + mixin;
-			boolean devOnly = mixin.contains("StandIn");
-			helper.assertTrue(com.forzacode.a1016_02.entity.EntityMixinPlugin.applies(name, false) == !devOnly, name + " in a release");
-			helper.assertTrue(com.forzacode.a1016_02.entity.EntityMixinPlugin.applies(name, true), name + " in development");
-		}
-		helper.succeed();
-	}
-
-	@GameTest
-	public void onlyTheHuntsCallHunt(GameTestHelper helper) throws IOException {
-		Path sources = VerifyScSpoilerTests.sourceRoot();
-		helper.assertTrue(sources != null, "the mod's sources (src/main/java) were not found");
-		helper.assertTrue(huntCalls("x.hunt(mob, p, 20); y.hunter(1); hunted(); /* tamper.hunt(a) */").size() == 1, "the rule's own check");
-		List<String> found = new ArrayList<>();
-		int declared = 0;
-		try (Stream<Path> walk = Files.walk(sources)) {
-			for (Path file : walk.filter(p -> p.toString().endsWith(".java")).sorted().toList()) {
-				String rel = rel(sources, file);
-				List<Integer> lines = huntCalls(Files.readString(file));
-				if (HUNT_DECLARED.contains(rel)) {
-					declared += lines.size();
-				} else if (!rel.startsWith(HUNT_CALLERS)) {
-					lines.forEach(line -> found.add(rel + ":" + line));
-				}
-			}
-		}
-		helper.assertTrue(declared >= 2, "MobTamper.hunt was not found where it is declared (" + declared + ")");
-		helper.assertTrue(found.isEmpty(), "hunt is called outside accident.sc2 (D-096): " + found);
-		helper.succeed();
-	}
 
 	// --- the rules, on text ---
 
@@ -257,11 +119,11 @@ public class VerifySc2SideTests {
 		return out.toString();
 	}
 
-	private static String rel(Path sources, Path file) {
+	static String rel(Path sources, Path file) {
 		return sources.relativize(file).toString().replace('\\', '/');
 	}
 
-	private static Set<String> names(JsonObject object, String key) {
+	static Set<String> names(JsonObject object, String key) {
 		Set<String> names = new LinkedHashSet<>();
 		if (object != null && object.get(key) instanceof JsonArray array) {
 			for (JsonElement element : array) {

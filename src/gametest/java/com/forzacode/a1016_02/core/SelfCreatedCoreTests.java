@@ -24,9 +24,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
@@ -55,7 +53,7 @@ import net.minecraft.world.phys.Vec3;
  * variants start with {@code test:sc0/} or {@code test_sc0/}); every test that changes the live state puts it back.
  */
 public class SelfCreatedCoreTests {
-	private static final long DAY = 24_000L;
+	static final long DAY = 24_000L;
 
 	/** One TRACED event as a listener saw it, with what was true when it fired. */
 	private record SeenTraced(TraceLedger.Entry entry, boolean placed, int ledgerSize, boolean airAtFire) {
@@ -115,7 +113,7 @@ public class SelfCreatedCoreTests {
 		}
 	}
 
-	private static <T> T roundTrip(StreamCodec<ByteBuf, T> codec, T value) {
+	static <T> T roundTrip(StreamCodec<ByteBuf, T> codec, T value) {
 		ByteBuf buf = Unpooled.buffer();
 		try {
 			codec.encode(buf, value);
@@ -129,7 +127,7 @@ public class SelfCreatedCoreTests {
 		return helper.getLevel().registryAccess().createSerializationContext(NbtOps.INSTANCE);
 	}
 
-	private static FogPlace place(Vec3 center, float radius, float level, long from, long until, int ramp, int fade) {
+	static FogPlace place(Vec3 center, float radius, float level, long from, long until, int ramp, int fade) {
 		return new FogPlace(Level.OVERWORLD, center, radius, level, from, until, ramp, fade);
 	}
 
@@ -269,137 +267,6 @@ public class SelfCreatedCoreTests {
 	}
 
 	// --- fog places ---
-
-	/** The record's codecs keep every field; the constructor keeps it sane. */
-	@GameTest
-	public void fogPlaceCodecsRoundTrip(GameTestHelper helper) {
-		FogPlace place = place(new Vec3(120.5, 70.0, -33.25), 40.0F, 0.45F, 5 * DAY + 100, 7 * DAY + 100, 1200, 1200);
-		Tag tag = FogPlace.CODEC.encodeStart(NbtOps.INSTANCE, place).getOrThrow();
-		helper.assertTrue(FogPlace.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow().equals(place), "the save codec lost something");
-		helper.assertTrue(roundTrip(FogPlace.STREAM_CODEC, place).equals(place), "the stream codec lost something");
-		FogPlace nether = new FogPlace(Level.NETHER, Vec3.ZERO, 8.0F, 1.0F, 0L, 10L, 0, 0);
-		helper.assertTrue(roundTrip(FogPlace.STREAM_CODEC, nether).equals(nether), "the dimension did not travel");
-
-		FogPlace odd = new FogPlace(null, new Vec3(Double.NaN, 0.0, 0.0), Float.NaN, Float.NaN, 500L, 100L, -5, -5);
-		helper.assertTrue(odd.dimension() == Level.OVERWORLD && odd.radius() == 0.0F && odd.level() == 0.0F && odd.untilClock() == 500L
-				&& odd.rampTicks() == 0 && odd.fadeTicks() == 0, "not made sane: " + odd);
-		helper.assertTrue(new FogPlace(Level.OVERWORLD, Vec3.ZERO, 10.0F, 3.0F, 0L, 10L, 0, 0).level() == 1.0F, "a level over 1 kept");
-		helper.succeed();
-	}
-
-	/** Nothing outside its time or radius or in another dimension; full at the center; continuous everywhere. */
-	@GameTest
-	public void fogPlaceAmountIsZeroOutsideItsTimeAndRadius(GameTestHelper helper) {
-		Vec3 c = new Vec3(0.0, 64.0, 0.0);
-		FogPlace p = place(c, 40.0F, 0.5F, 1000L, 50_000L, 1200, 1200);
-		helper.assertTrue(p.amount(c, Level.OVERWORLD, 999L) == 0.0 && p.amount(c, Level.OVERWORLD, 50_000L) == 0.0, "fog outside its time");
-		helper.assertTrue(p.amount(c, Level.OVERWORLD, 1000L) == 0.0, "the ease in does not start at 0");
-		helper.assertTrue(p.amount(c, Level.OVERWORLD, 10_000L) == 0.5, "not full at the center: " + p.amount(c, Level.OVERWORLD, 10_000L));
-		helper.assertTrue(p.amount(c.add(0.0, 200.0, 0.0), Level.OVERWORLD, 10_000L) == 0.5, "height counted");
-		helper.assertTrue(p.amount(c.add(40.0, 0.0, 0.0), Level.OVERWORLD, 10_000L) == 0.0 && p.amount(c.add(30.0, 0.0, 30.0), Level.OVERWORLD, 10_000L) == 0.0,
-				"fog at or past the radius");
-		helper.assertTrue(p.amount(c, Level.NETHER, 10_000L) == 0.0, "fog in another dimension");
-		double inner = p.amount(c.add(10.0, 0.0, 0.0), Level.OVERWORLD, 10_000L);
-		double outer = p.amount(c.add(30.0, 0.0, 0.0), Level.OVERWORLD, 10_000L);
-		helper.assertTrue(inner > outer && outer > 0.0, "it does not thin toward the edge: " + inner + " " + outer);
-		// Continuous: small steps in space and time give small changes, the edge and both ends included.
-		double worst = 0.0;
-		for (double d = 0.0; d <= 41.0; d += 0.05) {
-			worst = Math.max(worst, Math.abs(p.amount(c.add(d + 0.05, 0.0, 0.0), Level.OVERWORLD, 10_000L) - p.amount(c.add(d, 0.0, 0.0), Level.OVERWORLD, 10_000L)));
-		}
-		for (double t = 900.0; t <= 50_100.0; t += 1.0) {
-			worst = Math.max(worst, Math.abs(p.amount(c, Level.OVERWORLD, t + 1.0) - p.amount(c, Level.OVERWORLD, t)));
-		}
-		helper.assertTrue(worst < 0.01, "a pop of " + worst);
-		// Ended early with its fade: the same fog at that tick, gone a fade later.
-		FogPlace early = p.endedEarly(20_000L);
-		helper.assertTrue(early.amount(c, Level.OVERWORLD, 20_000L) == p.amount(c, Level.OVERWORLD, 20_000L) && early.untilClock() == 21_200L
-				&& early.amount(c, Level.OVERWORLD, 21_200L) == 0.0, "ending early popped or lasted: " + early);
-		helper.assertTrue(p.endedEarly(49_500L).equals(p), "ending early made it last longer");
-		helper.succeed();
-	}
-
-	/** Places combine as 1 - Π(1 - a); with none the weather and the fog end are bit for bit what they were. */
-	@GameTest
-	public void fogPlacesCombineAndNoneChangesNothing(GameTestHelper helper) {
-		Vec3 at = new Vec3(5.0, 64.0, 0.0);
-		FogPlace a = place(new Vec3(0.0, 64.0, 0.0), 40.0F, 0.45F, 0L, 100_000L, 0, 0);
-		FogPlace b = place(new Vec3(20.0, 64.0, 0.0), 30.0F, 0.6F, 0L, 100_000L, 0, 0);
-		double amountA = a.amount(at, Level.OVERWORLD, 500.0);
-		double amountB = b.amount(at, Level.OVERWORLD, 500.0);
-		double both = FogLimits.placeAmount(List.of(a, b), Level.OVERWORLD, at, 500.0);
-		helper.assertTrue(Math.abs(both - (1.0 - (1.0 - amountA) * (1.0 - amountB))) < 1.0E-12 && both > Math.max(amountA, amountB), "two places: " + both);
-		helper.assertTrue(FogLimits.placeAmount(List.of(a), Level.OVERWORLD, at, 500.0) == amountA, "one place is not itself");
-		helper.assertTrue(FogLimits.placeAmount(List.of(), Level.OVERWORLD, at, 500.0) == 0.0
-				&& FogLimits.placeAmount(List.of(a, b), Level.NETHER, at, 500.0) == 0.0, "fog from no place");
-		for (double spell : new double[] {0.0, 0.123456789, 0.45, 0.8, 1.0}) {
-			for (double sky : new double[] {0.0, 0.5, 1.0}) {
-				double before = spell > 0.0 ? spell * sky : spell;
-				helper.assertTrue(FogLimits.weatherAmount(spell, 0.0, sky) == before, "without places the weather changed: " + spell + " " + sky);
-				FogLimits.Result old = FogLimits.of(12, 10, 0.3F, 14_000L, FogLimits.Shape.DEFAULT, before);
-				FogLimits.Result now = FogLimits.of(12, 10, 0.3F, 14_000L, FogLimits.Shape.DEFAULT, FogLimits.weatherAmount(spell, 0.0, sky));
-				helper.assertTrue(old.equals(now), "the fog end changed without places");
-			}
-		}
-		helper.assertTrue(FogLimits.weatherAmount(0.0, 0.5, 0.0) == 0.0 && FogLimits.weatherAmount(0.0, 0.5, 1.0) == 0.5, "a place is not weather");
-		helper.succeed();
-	}
-
-	/** A v1.3 state loads with no places, none are written without places, a bad list loads as none, places round-trip. */
-	@GameTest
-	public void aV13StateLoadsWithNoFogPlaces(GameTestHelper helper) {
-		RegistryOps<Tag> ops = ops(helper);
-		HerobrineState state = new HerobrineState();
-		state.reroll(7L, 8L);
-		state.setEffects(new HerobrineState.Effects(true, 0.4F));
-		CompoundTag encoded = (CompoundTag) HerobrineState.CODEC.encodeStart(ops, state).getOrThrow();
-		helper.assertFalse(encoded.getCompoundOrEmpty("effects").contains("fogPlaces"), "effects without places wrote fogPlaces");
-		HerobrineState v13 = HerobrineState.CODEC.parse(ops, encoded).getOrThrow();
-		helper.assertTrue(v13.effects().fogPlaces().isEmpty() && v13.effects().musicOff(), "a v1.3 state: " + v13.effects());
-
-		FogPlace place = place(new Vec3(1.0, 2.0, 3.0), 40.0F, 0.45F, 100L, 30_000L, 1200, 1200);
-		FogSpell spell = new FogSpell(3 * DAY + 11_500, 4 * DAY + 5_500, 0.55F, true);
-		state.setEffects(state.effects().withFogSpell(Optional.of(spell)).withFogPlaces(List.of(place)));
-		CompoundTag withPlaces = (CompoundTag) HerobrineState.CODEC.encodeStart(ops, state).getOrThrow();
-		HerobrineState loaded = HerobrineState.CODEC.parse(ops, withPlaces).getOrThrow();
-		helper.assertTrue(loaded.effects().equals(new HerobrineState.Effects(true, 0.4F, Optional.of(spell), List.of(place))), "round trip " + loaded.effects());
-		helper.assertTrue(loaded.effects().withFogSpell(Optional.empty()).fogPlaces().equals(List.of(place)), "a new spell dropped the places");
-
-		CompoundTag broken = withPlaces.copy();
-		CompoundTag effects = broken.getCompoundOrEmpty("effects");
-		ListTag bad = new ListTag();
-		bad.add(StringTag.valueOf("not a place"));
-		effects.put("fogPlaces", bad);
-		broken.put("effects", effects);
-		HerobrineState survived = HerobrineState.CODEC.parse(ops, broken).getOrThrow();
-		helper.assertTrue(survived.effects().fogPlaces().isEmpty() && survived.effects().fogSpell().equals(Optional.of(spell)), "a bad list broke the state");
-
-		List<FogPlace> many = new ArrayList<>();
-		for (int i = 0; i < ClientEffects.FOG_PLACES_MAX + 3; i++) {
-			many.add(place(new Vec3(i, 0, 0), 10.0F, 0.5F, i, 100_000L, 0, 0));
-		}
-		List<FogPlace> kept = state.effects().withFogPlaces(many).fogPlaces();
-		helper.assertTrue(kept.size() == ClientEffects.FOG_PLACES_MAX && kept.getFirst().equals(many.get(3)), "not the newest 16 kept");
-		helper.succeed();
-	}
-
-	/** The places payload and the join payload carry every place; the old Sync constructors carry none. */
-	@GameTest
-	public void fogPlacesTravelInTheirPayloadAndOnJoin(GameTestHelper helper) {
-		FogPlace a = place(new Vec3(1.0, 2.0, 3.0), 40.0F, 0.45F, 100L, 30_000L, 1200, 1200);
-		FogPlace b = new FogPlace(Level.OVERWORLD, new Vec3(-9.5, 70.0, 12.0), 25.0F, 0.6F, 2_000L, 90_000L, 0, 600);
-		ClientEffects.FogPlaces payload = roundTrip(ClientEffects.FogPlaces.CODEC, new ClientEffects.FogPlaces(List.of(a, b)));
-		helper.assertTrue(payload.places().equals(List.of(a, b)), "the places payload: " + payload);
-		helper.assertTrue(roundTrip(ClientEffects.FogPlaces.CODEC, new ClientEffects.FogPlaces(List.of())).places().isEmpty(), "none");
-
-		FogSpell spell = new FogSpell(11_500L, 23_500L, 0.5F, false);
-		HerobrineState.Effects effects = new HerobrineState.Effects(true, 0.3F, Optional.of(spell), List.of(a, b));
-		ClientEffects.Sync join = roundTrip(ClientEffects.Sync.CODEC, ClientEffects.syncPayload(effects));
-		helper.assertTrue(join.equals(new ClientEffects.Sync(true, 0.3F, Optional.of(spell), List.of(a, b))), "the join payload: " + join);
-		helper.assertTrue(new ClientEffects.Sync(true, 0.3F).fogPlaces().isEmpty() && new ClientEffects.Sync(true, 0.3F, Optional.of(spell)).fogPlaces().isEmpty(),
-				"an old constructor carried places");
-		helper.succeed();
-	}
 
 	/** The world's list: ended places go, the oldest ends early with its fade past the cap, nothing pops. Restores the state. */
 	@GameTest

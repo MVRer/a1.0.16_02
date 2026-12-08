@@ -15,12 +15,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -32,7 +27,6 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 
-
 /**
  * FIX-SC2-REST, core (docs/SELF_CREATED_2.md, "Fixed in review (FIX-SC2-REST)"): the participation event always on the
  * server thread, a leave the network thread saw included (R12-4); the layer's WARN and ERROR lines for something that
@@ -40,7 +34,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * back there through the ledger's undo (R13-7). Mob tests run far out (x about -14.3 million, z about 24.1 million).
  */
 public class SelfCreated2ReviewCoreTests {
-	private static final BlockPos FAR = new BlockPos(-14_300_000, 0, 24_100_000);
+	static final BlockPos FAR = new BlockPos(-14_300_000, 0, 24_100_000);
 
 	/** A player who never joins the server. */
 	static final class Mock extends ServerPlayer {
@@ -233,65 +227,6 @@ public class SelfCreated2ReviewCoreTests {
 		SomethingNamedException(String message) {
 			super(message);
 		}
-	}
-
-	/**
-	 * R13-5: a WARN or ERROR of the layer for something that threw is the caller's own neutral line and the exception's
-	 * simple name (the JDK's or the game's) or "error" (the mod's own), never a frame or the exception's own message (a
-	 * helpful NullPointerException names classes and fields); the trace goes to DEBUG under the same message.
-	 */
-	@GameTest
-	public void aLayerErrorLineHasNoFramesAndNamesNoClassOfTheMod(GameTestHelper helper) {
-		helper.assertTrue(ScLog.line("[a1016] s2: a {} failed in chunk {}", "s16", "[1, 2]", new IllegalStateException("x"))
-				.equals("[a1016] s2: a s16 failed in chunk [1, 2] (IllegalStateException)"), "the line: " + ScLog.line("[a1016] s2: a {} failed", "s16",
-				new IllegalStateException("x")));
-		helper.assertTrue(ScLog.kind(new SomethingNamedException("y")).equals(ScLog.NEUTRAL), "the mod's own exception named");
-		helper.assertTrue(ScLog.line("[a1016] s2: plain").equals("[a1016] s2: plain"), "a line without a throwable");
-		String npe = "Cannot invoke \"com.forzacode.a1016_02.world.sc2.Something.fill()\" because \"shape\" is null";
-		try (LogCapture log = LogCapture.open()) {
-			ScLog.error("[a1016] s2: a listener failed (v)", new NullPointerException(npe));
-			ScLog.warn("[a1016] sc: could not write '{}'", "x.dat", new SomethingNamedException("named"));
-			List<LogCapture.Line> shown = log.shown();
-			helper.assertTrue(shown.size() == 2, "lines at INFO or above: " + shown);
-			helper.assertTrue(shown.get(0).level() == org.apache.logging.log4j.Level.ERROR && shown.get(0).message().equals("[a1016] s2: a listener failed (v) (NullPointerException)"),
-					"the error line: " + shown.get(0));
-			helper.assertTrue(shown.get(1).level() == org.apache.logging.log4j.Level.WARN && shown.get(1).message().equals("[a1016] sc: could not write 'x.dat' (error)"),
-					"the warn line: " + shown.get(1));
-			for (LogCapture.Line line : shown) {
-				helper.assertTrue(line.thrown() == null && !line.message().contains("com.forzacode") && !line.message().contains("named"),
-						"a frame or a name at " + line.level() + ": " + line);
-			}
-			List<LogCapture.Line> traces = log.lines().stream().filter(l -> l.level() == org.apache.logging.log4j.Level.DEBUG && l.thrown() != null).toList();
-			helper.assertTrue(traces.size() == 2 && traces.get(0).thrown() instanceof NullPointerException, "the traces at DEBUG: " + traces);
-		}
-		helper.succeed();
-	}
-
-	/**
-	 * R13-7: a mob taken from where it stood is a ledger entry of its own kind, stored apart (v1.3 and the older layer jars
-	 * read {@code entries} only, and skip the key), in its place in the order when it loads.
-	 */
-	@GameTest
-	public void aTakenMobIsLedgeredApartAndLoadsInItsPlace(GameTestHelper helper) {
-		MinecraftServer server = helper.getLevel().getServer();
-		TraceLedger ledger = new TraceLedger();
-		GlobalPos at = GlobalPos.of(Level.OVERWORLD, FAR);
-		TraceLedger.Entry first = ledger.add(new TraceLedger.Entry(TraceLedger.Kind.REMOVE, "test:a", 1, at, Optional.empty(), Optional.empty(),
-				Optional.empty(), Optional.empty(), -1, -1));
-		TraceLedger.Entry taken = ledger.add(new TraceLedger.Entry(TraceLedger.Kind.MOVE_MOB, "test:b", 2, at, Optional.of(FAR.east(40)), Optional.empty(),
-				Optional.empty(), Optional.empty(), -1, -1, Optional.of(UUID.randomUUID())));
-		TraceLedger.Entry last = ledger.add(new TraceLedger.Entry(TraceLedger.Kind.REMOVE, "test:c", 3, at, Optional.empty(), Optional.empty(),
-				Optional.empty(), Optional.empty(), -1, -1));
-		RegistryOps<Tag> ops = server.registryAccess().createSerializationContext(NbtOps.INSTANCE);
-		CompoundTag saved = (CompoundTag) TraceLedger.CODEC.encodeStart(ops, ledger).getOrThrow();
-		ListTag entries = saved.getListOrEmpty("entries");
-		helper.assertTrue(entries.size() == 2, "entries holds " + entries.size() + " (an older reader would meet the new kind)");
-		helper.assertTrue(saved.getListOrEmpty(TraceLedger.MOBS_KEY).size() == 1, "not under " + TraceLedger.MOBS_KEY + ": " + saved.keySet());
-		TraceLedger loaded = TraceLedger.CODEC.parse(ops, saved).getOrThrow();
-		helper.assertTrue(loaded.entries().equals(List.of(first, taken, last)), "not in its place: " + loaded.entries());
-		saved.remove(TraceLedger.MOBS_KEY);
-		helper.assertTrue(TraceLedger.CODEC.parse(ops, saved).getOrThrow().entries().size() == 2, "a file without the key");
-		helper.succeed();
 	}
 
 	/**

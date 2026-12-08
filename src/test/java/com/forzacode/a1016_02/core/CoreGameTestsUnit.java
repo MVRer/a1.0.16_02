@@ -2,6 +2,7 @@ package com.forzacode.a1016_02.core;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -83,5 +84,41 @@ class CoreGameTestsUnit {
 		HerobrineState old = HerobrineState.CODEC.parse(ops, legacy).getOrThrow();
 		assertTrue(old.tellingCount() == 2 && old.incrementTellingCount() == 3 && old.hasFlag(HerobrineState.TELLING_COUNT_FLAG + "=3")
 				&& old.flags().stream().filter(f -> f.startsWith(HerobrineState.TELLING_COUNT_FLAG)).count() == 1, "legacy telling count " + old.flags());
+	}
+
+	@Test
+	void profileRollIsDeterministic() {
+		Set<WorldProfile> distinct = new HashSet<>();
+		for (long seed = -200; seed < 300; seed++) {
+			long salt = seed * 0x5DEECE66DL + 11;
+			WorldProfile a = WorldProfile.roll(seed, salt);
+			WorldProfile b = WorldProfile.roll(seed, salt);
+			assertTrue(a.equals(b), "roll is not deterministic for seed " + seed);
+			assertTrue(a.fragments().containsAll(WorldProfile.FIXED_FRAGMENTS), "missing fixed fragments: " + a.fragments());
+			int rolled = a.fragments().size() - WorldProfile.FIXED_FRAGMENTS.size();
+			assertTrue(rolled >= WorldProfile.ROLLED_MIN && rolled <= WorldProfile.ROLLED_MAX, "rolled " + rolled + " fragments");
+			WorldProfile.DEPENDENCIES.forEach((id, deps) -> {
+				if (a.fragments().contains(id)) {
+					assertTrue(a.fragments().containsAll(deps), id + " without " + deps);
+				}
+			});
+			assertTrue(a.habits().size() == 2, "habits " + a.habits());
+			if (seed == 42) {
+				for (long other = 0; other < 20; other++) {
+					distinct.add(WorldProfile.roll(seed, other));
+				}
+			}
+		}
+		assertTrue(distinct.size() > 1, "different salts gave the same profile (D-008)");
+	}
+
+	/** An old config file that still has the retired pacing keys (sightingMinDistance, stareSeconds) loads without errors. */
+	@Test
+	void oldConfigWithRetiredPacingKeysLoads() {
+		String old = "{\"devFastMode\": false, \"devFastDivisor\": 60, \"pacing\": {\"sightingMinDistance\": 30, \"sightingMinSpacing\": 250,"
+				+ " \"sightingsPerDayMax\": 1, \"stareSeconds\": 2.5}, \"sections\": {}}";
+		ModConfig parsed = ModConfig.parse(old);
+		assertTrue(parsed != null && parsed.pacing != null, "old config did not parse");
+		assertTrue(parsed.pacing.sightingMinSpacing == 250 && parsed.pacing.sightingsPerDayMax == 1, "kept keys were not read");
 	}
 }
