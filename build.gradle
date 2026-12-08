@@ -186,6 +186,14 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+// Unit tests may reuse the game tests' helpers and fixtures (src/gametest), so a test moved down a layer keeps its setup.
+sourceSets {
+	test {
+		compileClasspath += sourceSets.gametest.output
+		runtimeClasspath += sourceSets.gametest.output
+	}
+}
+
 // The unit layer: seconds, no game. Part of check/build like the game tests; `./gradlew test` runs it alone.
 tasks.named("test", Test) {
 	useJUnitPlatform()
