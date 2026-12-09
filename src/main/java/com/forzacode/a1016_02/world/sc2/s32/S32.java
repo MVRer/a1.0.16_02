@@ -2,6 +2,7 @@ package com.forzacode.a1016_02.world.sc2.s32;
 
 import com.forzacode.a1016_02.A1016_02;
 import com.forzacode.a1016_02.core.Gallery;
+import com.forzacode.a1016_02.world.sc2.kit.Decided;
 
 import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
 import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
@@ -22,7 +23,9 @@ import org.jspecify.annotations.Nullable;
  * Feature 32 of the self-created layer's second wave, round 3 (docs/SELF_CREATED_2_R3.md, "32"), world's part: the
  * feature type and placed feature {@code a1016_02:world/s32} (every overworld biome, the last decoration step), its
  * config's copy for worldgen, the world's {@link CrumbData} (drained every tick and at stop), the runtime rules 32b and
- * 32c ({@link CrumbRules}), {@code /a1016 sc 32} and the dev-only exhibits. What generated stays (D-093): switched off,
+ * 32c ({@link CrumbRules}), the runtime laying of a place built after its land ({@link CrumbLaying}, tried again every
+ * {@value CrumbLaying#RETRY_TICKS} ticks; a place worldgen built late, {@link Decided#takeBuilt}, planned on a worker
+ * and laid here), {@code /a1016 sc 32} and the dev-only exhibits. What generated stays (D-093): switched off,
  * no new crumb is made and the rules stop and give back what they took or moved.
  */
 public final class S32 {
@@ -47,6 +50,7 @@ public final class S32 {
 		ServerTickEvents.END_SERVER_TICK.register(S32::tick);
 		ServerLifecycleEvents.SERVER_STOPPING.register(S32::drain);
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			CrumbLaying.stopped();
 			CrumbIndex.clear();
 			CrumbRules.LIVE.reset();
 			config = null;
@@ -79,6 +83,22 @@ public final class S32 {
 		}
 		drain(server);
 		CrumbRules.LIVE.tick(server);
+		try {
+			// A place worldgen built late: its line planned on a worker, then laid here (land generated while it was pending).
+			for (Decided.Decision built : Decided.takeBuilt()) {
+				CrumbLaying.built(server, built);
+			}
+			CrumbLaying.layPlanned(server);
+		} catch (RuntimeException e) {
+			A1016_02.LOGGER.debug("[a1016] s2: s32 a late place's line not laid now", e);
+		}
+		if (server.getTickCount() % CrumbLaying.RETRY_TICKS == 37) {
+			try {
+				CrumbLaying.retry(server);
+			} catch (RuntimeException e) {
+				A1016_02.LOGGER.debug("[a1016] s2: s32 laying failed now", e);
+			}
+		}
 	}
 
 	/** Keeps the crumbs worldgen built since the last drain. Server thread. */

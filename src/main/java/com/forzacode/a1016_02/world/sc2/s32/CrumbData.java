@@ -30,8 +30,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * What feature 32 keeps in a world ({@code data/a1016_02/s32.dat}): every crumb worldgen built (its line, its number,
  * where it stands and what kind of thing it is, so the runtime rules know it without reading the land), the crumbs each
- * participant has seen, and the two rules' counts (32b once a line and once a day a world; 32c's moves a line, a player's
- * day and each spur's last step). Worldgen offers its crumbs on any thread ({@link #offer}); the server thread keeps them
+ * participant has seen, the two rules' counts (32b once a line and once a day a world; 32c's moves a line, a player's
+ * day and each spur's last step), and the lines being laid at runtime ({@link CrumbLaying}). Worldgen offers its crumbs on any thread ({@link #offer}); the server thread keeps them
  * at its next tick ({@link #drain}) and at stop. About 12 bytes a crumb; read leniently, entry by entry.
  */
 public final class CrumbData extends SavedData {
@@ -117,6 +117,11 @@ public final class CrumbData extends SavedData {
 	private final Map<UUID, Long> pullDay = new HashMap<>();
 	/** Each spur's last step's distance from its player's base (line key and player). */
 	private final Map<String, Integer> spurs = new HashMap<>();
+	/**
+	 * The lines being laid at runtime ({@link CrumbLaying}): each line's key, the crumbs it is done with (laid, built by
+	 * worldgen, or left out for good; a bit a crumb number), and the most inhabited time a chunk may have to take one.
+	 */
+	private final Map<String, long[]> laying = new LinkedHashMap<>();
 
 	public CrumbData() {
 	}
@@ -290,6 +295,51 @@ public final class CrumbData extends SavedData {
 		setDirty();
 	}
 
+	// --- the runtime laying ---
+
+	/** The lines still being laid, in the order they were begun. */
+	public List<String> layingKeys() {
+		return List.copyOf(laying.keySet());
+	}
+
+	public boolean laying(String line) {
+		return laying.containsKey(line);
+	}
+
+	/** Begins laying a line (nothing if it is being laid already). */
+	public void startLaying(String line, long inhabitedMax) {
+		if (laying.putIfAbsent(line, new long[] {0L, inhabitedMax}) == null) {
+			setDirty();
+		}
+	}
+
+	/** True if the laying of this line is done with this crumb (or its number is past what is kept: done). */
+	public boolean layDone(String line, int index) {
+		long[] l = laying.get(line);
+		return l == null || index < 0 || index >= 64 || (l[0] & 1L << index) != 0;
+	}
+
+	public void markLaid(String line, int index) {
+		long[] l = laying.get(line);
+		if (l != null && index >= 0 && index < 64 && (l[0] & 1L << index) == 0) {
+			l[0] |= 1L << index;
+			setDirty();
+		}
+	}
+
+	/** The most inhabited time (ticks) a chunk may have for this line's laying to put a crumb in it. */
+	public long inhabitedMax(String line) {
+		long[] l = laying.get(line);
+		return l == null ? 0L : l[1];
+	}
+
+	/** The line is laid (every crumb done with). */
+	public void finishLaying(String line) {
+		if (laying.remove(line) != null) {
+			setDirty();
+		}
+	}
+
 	// --- saving ---
 
 	private CompoundTag save() {
@@ -334,6 +384,9 @@ public final class CrumbData extends SavedData {
 		CompoundTag sp = new CompoundTag();
 		spurs.forEach(sp::putInt);
 		tag.put("sp", sp);
+		CompoundTag ly = new CompoundTag();
+		laying.forEach((k, v) -> ly.putLongArray(k, v.clone()));
+		tag.put("ly", ly);
 		return tag;
 	}
 
@@ -382,6 +435,13 @@ public final class CrumbData extends SavedData {
 		CompoundTag sp = tag.getCompoundOrEmpty("sp");
 		for (String k : sp.keySet()) {
 			d.spurs.put(k, sp.getIntOr(k, 0));
+		}
+		CompoundTag ly = tag.getCompoundOrEmpty("ly");
+		for (String k : ly.keySet()) {
+			long[] v = ly.getLongArray(k).orElse(new long[0]);
+			if (v.length == 2) {
+				d.laying.put(k, v);
+			}
 		}
 		return d;
 	}

@@ -8,14 +8,24 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
+import com.forzacode.a1016_02.core.CostBudget;
+import com.forzacode.a1016_02.core.CpuClock;
 import com.forzacode.a1016_02.core.Remains;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.Stage;
 import com.forzacode.a1016_02.world.sc.WorldSc;
+import com.forzacode.a1016_02.world.sc2.kit.Decided;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
+import com.forzacode.a1016_02.world.sc2.kit.Sc34Config;
+import com.forzacode.a1016_02.world.sc2.kit.Sites;
+import com.forzacode.a1016_02.world.sc2.kit.SizeClass;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
+import com.forzacode.a1016_02.world.sc2.kit.Start;
+import com.forzacode.a1016_02.world.sc2.kit.Terrains;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbData;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbData.Crumb;
 import com.forzacode.a1016_02.world.sc2.s19.LinePlan;
@@ -23,6 +33,7 @@ import com.forzacode.a1016_02.world.sc2.s19.Sc19Config;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbFeature;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbFooting;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbIndex;
+import com.forzacode.a1016_02.world.sc2.s32.CrumbLaying;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbLines;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbLines.Box;
 import com.forzacode.a1016_02.world.sc2.s32.CrumbLines.From;
@@ -37,10 +48,12 @@ import com.forzacode.a1016_02.world.sc2.s32.Sc32Config;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -48,6 +61,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
+
+import org.jspecify.annotations.Nullable;
 
 /**
  * R3-C's game tests (docs/SELF_CREATED_2_R3.md, "32"): the lines (A toward the spawn, B and C turned, 19's two; their
@@ -71,7 +86,7 @@ public class SelfCreated3CrumbTests {
 	 * blocks of sandstone a column taken out, the light worked out again through every block of it: what made these tests
 	 * costly). Every height in the tests is from this one.
 	 */
-	private static final int GRASS = 3;
+	static final int GRASS = 3;
 	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 	/** How high a patch is cleared at least (and to the land's own top where that is higher). */
 	private static final int HIGH = GRASS + 30;
@@ -93,6 +108,9 @@ public class SelfCreated3CrumbTests {
 	private static final int ROW_FOOTING = 192;
 	private static final int ROW_SIGHT = 256;
 	private static final int ROW_PULL = 288;
+	/** R4-C's rows, past 32c's base land: the quiet lines built (three rows, 64 apart), then the runtime laying (two). */
+	private static final int ROW_QUIET = 768;
+	private static final int ROW_LAY = 960;
 
 	// --- helpers ---
 
@@ -160,7 +178,7 @@ public class SelfCreated3CrumbTests {
 	}
 
 	/** Flat, loaded land from {@code from} toward {@code toward}, {@code length} out and 10 either side. */
-	private static void flatToward(ServerLevel level, BlockPos from, BlockPos toward, int length) {
+	static void flatToward(ServerLevel level, BlockPos from, BlockPos toward, int length) {
 		double len = Math.hypot(toward.getX() - from.getX(), toward.getZ() - from.getZ());
 		double ux = (toward.getX() - from.getX()) / len;
 		double uz = (toward.getZ() - from.getZ()) / len;
@@ -186,11 +204,48 @@ public class SelfCreated3CrumbTests {
 		return new Snapshot(true, Stage.TRACES, spawn, 0x32A1L, 0x32B2L, Map.of(), true);
 	}
 
-	/** A line of this kind running east from (x, z), {@code length} long, its place's box a stub west of its start. */
+	/** Round 3's last line version: the lines its worlds keep finishing (D-117); its tests build it. */
+	static final int ROUND3 = 2;
+
+	/**
+	 * A line of round 3 (version {@value #ROUND3}, its shipped tiers) of this kind running east from (x, z), {@code length}
+	 * long, its place's box a stub west of its start.
+	 */
 	static Line line(String key, String kind, int x, int z, double angle, int length) {
+		return new Line(key, kind, x, z, angle, length, ROUND3, key.hashCode() * 31L, new int[] {x - 20, z - 8, x - 6, z + 8}, CrumbLines.round3Tiers());
+	}
+
+	/**
+	 * Round 4's quiet line (version {@value CrumbLines#SPARSE}) of this kind from (x, z) toward a spawn far east, laid
+	 * out by {@link CrumbLines#plan} with the defaults and every place having one, its place a stub west of its start; the
+	 * first seed from {@code seed} on whose line has {@code crumbs} crumbs (0: any).
+	 */
+	static Line quiet(String key, String kind, int x, int z, long seed, int crumbs) {
+		return quiet(key, kind, x, z, seed, crumbs, -1);
+	}
+
+	/** {@link #quiet}, its light on its crumb number {@code lit} among its crumbs (-1: any or none). */
+	static Line quiet(String key, String kind, int x, int z, long seed, int crumbs, int lit) {
 		Sc32Config c = new Sc32Config();
-		return new Line(key, kind, x, z, angle, length, CrumbLines.VERSION, key.hashCode() * 31L, new int[] {x - 20, z - 8, x - 6, z + 8},
-				new int[] {c.nearTo, c.midTo, c.nearSpacing, c.midSpacing, c.farSpacing});
+		c.lineShare = 1.0;
+		for (long s = seed;; s++) {
+			From f = new From(kind, key, x, z, new BoundingBox(x - 20, 0, z - 8, x - 6, 40, z + 8), s, null);
+			List<Line> lines = CrumbLines.plan(f, List.of(), x + 100_000, z, c, 0x32D1L, 0x32D2L, null);
+			if (!lines.isEmpty() && (crumbs == 0 || lines.getFirst().spots().size() == crumbs)
+					&& (lit < 0 || lines.getFirst().spots().size() > lit && lines.getFirst().spots().get(lit).lit())) {
+				Line l = lines.getFirst();
+				return new Line(key, l.kind(), l.x(), l.z(), l.angle(), l.length(), l.version(), l.seed(), l.own(), l.tiers());
+			}
+		}
+	}
+
+	/** True if a crumb's light is what its spot says: a torch block where it says, none where it is unlit. */
+	private static boolean lightAsPlanned(ServerLevel level, Spot spot, Crumb crumb) {
+		BlockPos t = crumb.torchAt();
+		if (!spot.lit()) {
+			return t == null;
+		}
+		return t != null && level.getBlockState(t).getBlock() instanceof net.minecraft.world.level.block.BaseTorchBlock;
 	}
 
 	static From from(String kind, int x, int z) {
@@ -464,7 +519,9 @@ public class SelfCreated3CrumbTests {
 
 	/**
 	 * A line built chunk by chunk (worldgen's path, the chunks in a shuffled order) equals the same line built live,
-	 * block for block; each chunk's pass writes only in that chunk; nothing within the spawn's clearance.
+	 * block for block; each chunk's pass writes only in that chunk; nothing within the spawn's clearance. Both keep out the
+	 * same (nothing): the test level is shared, so another test's structure start or reference, or a scar planned in it,
+	 * kept worldgen's row out of a crumb its live twin built (FIX-R4-III, the review's item 7; 2 of 10 runs failed so).
 	 */
 	@GameTest(environment = ENV, maxTicks = 400)
 	public void aLineBuiltChunkByChunkEqualsTheSameLineBuiltLiveAndEachChunkWritesOnlyInItself(GameTestHelper helper) {
@@ -490,7 +547,7 @@ public class SelfCreated3CrumbTests {
 		int built = 0;
 		for (ChunkPos chunk : chunks) {
 			Map<BlockPos, BlockState> before = corridor(level, x0 - 8, x0 + 660, z0, 0);
-			int n = CrumbFeature.decorate(level, chunk, snap, c, List.of(one));
+			int n = CrumbFeature.decorate(level, chunk, snap, c, List.of(one), List.of());
 			built += n;
 			if (n > 0) {
 				Map<BlockPos, BlockState> after = corridor(level, x0 - 8, x0 + 660, z0, 0);
@@ -505,7 +562,7 @@ public class SelfCreated3CrumbTests {
 		helper.assertTrue(built >= 15, "only " + built + " crumbs");
 		List<Crumb> live = CrumbFeature.live(level, two, snap, c, List.of());
 		CrumbData.dropPending();
-		helper.assertTrue(live.size() == built, built + " by chunks, " + live.size() + " live");
+		helper.assertTrue(live.size() == built, built + " by chunks, " + live.size() + " live; " + keptOut(level, chunks));
 		Map<BlockPos, BlockState> a = corridor(level, x0 - 8, x0 + 660, z0, 0);
 		Map<BlockPos, BlockState> b = corridor(level, x0 - 8, x0 + 660, z0 + moved, 0);
 		List<String> differ = new ArrayList<>();
@@ -514,7 +571,7 @@ public class SelfCreated3CrumbTests {
 				differ.add(p + " " + a.get(p) + " / " + b.get(p));
 			}
 		}
-		helper.assertTrue(differ.isEmpty() && a.size() == b.size(), "they differ (" + a.size() + " / " + b.size() + "): " + differ);
+		helper.assertTrue(differ.isEmpty() && a.size() == b.size(), "they differ (" + a.size() + " / " + b.size() + "): " + differ + "; " + keptOut(level, chunks));
 		// The spawn's clearance: with the spawn 300 out on the line, nothing within 256 of it.
 		BlockPos spawn = new BlockPos(x0 + 300, GRASS, z0 + 2 * moved);
 		flat(level, corridorBox(x0, z0 + 2 * moved));
@@ -536,6 +593,491 @@ public class SelfCreated3CrumbTests {
 			}
 			return out;
 		}
+	}
+
+	// --- round 4's quiet lines (R4-C) ---
+
+	/** What stands over the land within 14 of the line's row (z0) from x0 to x1, from 4 under the grass to 12 over it. */
+	private static Map<BlockPos, BlockState> things(ServerLevel level, int x0, int x1, int z0) {
+		Map<BlockPos, BlockState> out = new HashMap<>();
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0 - 14; z <= z0 + 14; z++) {
+				net.minecraft.world.level.chunk.LevelChunk chunk = level.getChunk(x >> 4, z >> 4);
+				for (int y = Math.max(GRASS - 4, level.getMinY()); y <= GRASS + 12; y++) {
+					BlockState st = chunk.getBlockState(at.set(x, y, z));
+					boolean land = st.isAir() || y <= GRASS && (st.is(Blocks.GRASS_BLOCK) || st.is(Blocks.DIRT));
+					if (!land) {
+						out.put(at.immutable(), st);
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * R4-C (D-131, F6 as built): a quiet line of 17, 20 and 18 built by worldgen's path over the test land: only each kind's
+	 * far thing (a bookshelf alone, the first night's dirt pillar, a bare trunk), at most a light in three and never two
+	 * running (20's own torch under the same ration), nothing else lit (no glowstone, no light block), no dead ground, no
+	 * hole cut in the trees over one, no pillar in water (a point over a pond is left out); the crumbs built 96 to 144
+	 * apart along the line one after the other, none within 96 of the sign, up to 12 across (with the footing's fit), at
+	 * most 5.
+	 */
+	@GameTest(environment = ENV, maxTicks = 400)
+	public void aQuietLineIsFarThingsAloneApartBarelyLitAndCutsNothing(GameTestHelper helper) {
+		ServerLevel level = helper.getLevel();
+		int x0 = X0;
+		String[] kinds = {"s17", "s20", "s18"};
+		List<BoundingBox> rows = new ArrayList<>();
+		for (int i = 0; i < kinds.length; i++) {
+			rows.add(corridorBox(x0, BASE_Z + ROW_QUIET + 64 * i));
+		}
+		prepare(level, rows, true);
+		Sc32Config c = new Sc32Config();
+		List<String> wrong = new ArrayList<>();
+		for (int i = 0; i < kinds.length; i++) {
+			String kind = kinds[i];
+			int z0 = BASE_Z + ROW_QUIET + 64 * i;
+			flat(level, corridorBox(x0, z0));
+			Line l = quiet("t/quiet/" + kind + "/" + x0, kind, x0, z0, 0x32E0L + 7 * i, 4);
+			List<Spot> spots = l.spots();
+			Spot wet = null;
+			Spot leafy = null;
+			BoundingBox canopy = null;
+			if (i == 0) {
+				// A pond 3 deep under the second crumb's every shift; leaves 5 to 8 over the ground round the third.
+				wet = spots.get(1);
+				fill(level, new BoundingBox(wet.x() - 8, GRASS - 2, wet.z() - 4, wet.x() + 8, GRASS, wet.z() + 4), Blocks.WATER.defaultBlockState());
+				leafy = spots.get(2);
+				canopy = new BoundingBox(leafy.x() - 4, GRASS + 5, leafy.z() - 4, leafy.x() + 4, GRASS + 8, leafy.z() + 4);
+				fill(level, canopy, Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT, true));
+			}
+			List<Crumb> built = new ArrayList<>(CrumbFeature.live(level, l, snapshot(new BlockPos(x0 + 100_000, 0, z0)), c, List.of()));
+			CrumbData.dropPending();
+			built.sort(java.util.Comparator.comparingInt(Crumb::index));
+			Map<BlockPos, BlockState> things = things(level, x0 - 8, x0 + c.lineMax + 24, z0);
+			// Only its far thing's blocks stand on the land (and the test's own pond and leaves).
+			for (Map.Entry<BlockPos, BlockState> e : things.entrySet()) {
+				BlockState st = e.getValue();
+				boolean mine = switch (kind) {
+					case "s17" -> st.is(Blocks.BOOKSHELF);
+					case "s20" -> st.is(Blocks.DIRT) || st.is(Blocks.TORCH);
+					default -> st.is(BlockTags.LOGS);
+				} || st.is(Blocks.REDSTONE_TORCH) || st.is(Blocks.WATER) || st.is(BlockTags.LEAVES);
+				if (!mine || st.is(Blocks.GLOWSTONE) || st.is(Blocks.LIGHT) || st.is(Blocks.COBBLESTONE)) {
+					wrong.add(kind + ": " + st.getBlock().getDescriptionId() + " at " + e.getKey().toShortString());
+				}
+			}
+			if (built.size() < 2 || built.size() > 5) {
+				wrong.add(kind + ": " + built.size() + " crumbs");
+			}
+			int lights = 0;
+			for (int j = 0; j < built.size(); j++) {
+				Crumb cr = built.get(j);
+				double along = (cr.at().getX() - x0) * l.ux() + (cr.at().getZ() - z0) * l.uz();
+				double aside = -(cr.at().getX() - x0) * l.uz() + (cr.at().getZ() - z0) * l.ux();
+				if (Math.hypot(cr.at().getX() - x0, cr.at().getZ() - z0) < c.startAt || Math.abs(aside) > c.across + 2.5) {
+					wrong.add(kind + ": crumb " + cr.index() + " at " + (int) along + " along, " + aside + " aside");
+				}
+				if (j > 0 && built.get(j - 1).index() == cr.index() - 1) {
+					Crumb p = built.get(j - 1);
+					double gap = along - ((p.at().getX() - x0) * l.ux() + (p.at().getZ() - z0) * l.uz());
+					if (gap < c.minSpacing - 1 || gap > c.maxSpacing + 1) {
+						wrong.add(kind + ": " + p.index() + " to " + cr.index() + " " + gap + " apart");
+					}
+					if (cr.torch() != -1 && p.torch() != -1) {
+						wrong.add(kind + ": two lights running at " + cr.index());
+					}
+				}
+				lights += cr.torch() != -1 ? 1 : 0;
+				int idx = cr.index();
+				Spot planned = spots.stream().filter(sp -> sp.index() == idx).findFirst().orElseThrow();
+				if (!lightAsPlanned(level, planned, cr)) {
+					wrong.add(kind + ": crumb " + idx + " lit " + planned.lit() + ", its torch " + cr.torchAt());
+				}
+				int high = cr.height();
+				boolean shape = switch (kind) {
+					case "s17" -> high == 1;
+					case "s20" -> high == 3;
+					default -> high >= 3 && high <= 5;
+				};
+				if (!shape) {
+					wrong.add(kind + ": crumb " + cr.index() + " " + high + " high");
+				}
+				// No dead ground: the grass round it stays.
+				for (int dx = -3; dx <= 3; dx++) {
+					for (int dz = -3; dz <= 3; dz++) {
+						BlockPos g = new BlockPos(cr.at().getX() + dx, GRASS, cr.at().getZ() + dz);
+						if (!level.getBlockState(g).is(Blocks.GRASS_BLOCK)) {
+							wrong.add(kind + ": " + level.getBlockState(g).getBlock().getDescriptionId() + " by crumb " + cr.index());
+							dx = dz = 99;
+						}
+					}
+				}
+			}
+			if (lights * c.torchEvery > built.size() || spots.stream().noneMatch(Spot::lit)) {
+				wrong.add(kind + ": " + lights + " lights on " + built.size() + " (planned " + spots.stream().filter(Spot::lit).count() + ")");
+			}
+			if (wet != null) {
+				int wetIndex = wet.index();
+				if (built.stream().anyMatch(cr -> cr.index() == wetIndex)) {
+					wrong.add("a crumb over the pond");
+				}
+				int leafyIndex = leafy.index();
+				if (built.stream().noneMatch(cr -> cr.index() == leafyIndex)) {
+					wrong.add("no crumb under the leaves");
+				}
+				int left = 0;
+				for (BlockPos q : BlockPos.betweenClosed(canopy.minX(), canopy.minY(), canopy.minZ(), canopy.maxX(), canopy.maxY(), canopy.maxZ())) {
+					left += level.getBlockState(q).is(BlockTags.LEAVES) ? 1 : 0;
+				}
+				if (left != 9 * 9 * 4) {
+					wrong.add("leaves taken over a crumb: " + left + " of " + 9 * 9 * 4);
+				}
+			}
+		}
+		helper.assertTrue(wrong.isEmpty(), "quiet lines: " + wrong);
+		helper.succeed();
+	}
+
+	/**
+	 * R4-C's runtime laying ({@link CrumbLaying}, R4-1's call once a place is built after its land): a quiet line's crumbs
+	 * are laid into the live level through the trace service, one batch each; one by a block a player placed is left out
+	 * for good, one the service refuses now (a veto, as when it is in view) waits and is laid on a later pass, one worldgen
+	 * built already counts as laid (nothing written twice); the line is finished once each is done with. Asleep nothing is
+	 * laid; a crumb in a chunk inhabited past the bound is left out for good, the rest laid.
+	 */
+	@GameTest(environment = ENV, maxTicks = 400)
+	public void aPlaceBuiltLaterHasItsLineLaidOutOfViewAndFinishedLater(GameTestHelper helper) {
+		ServerLevel level = helper.getLevel();
+		int x0 = X0;
+		int z0 = BASE_Z + ROW_LAY;
+		prepare(level, List.of(corridorBox(x0, z0), corridorBox(x0, z0 + 64), corridorBox(x0, z0 + 128)), true);
+		flat(level, corridorBox(x0, z0));
+		flat(level, corridorBox(x0, z0 + 64));
+		flat(level, corridorBox(x0, z0 + 128));
+		String prefix = CrumbLines.prefix(0x32E5L + BASE_X, 3L);
+		Line l = quiet(prefix + "s16@1,1/A", "s16", x0, z0, 0x32E7L, 4, 0);
+		List<Spot> spots = l.spots();
+		Sc32Config c = new Sc32Config();
+		Snapshot snap = snapshot(new BlockPos(x0 + 100_000, 0, z0));
+		CrumbData data = new CrumbData();
+		// The second: a block a player placed 3 to its side.
+		BlockPos placed = new BlockPos(spots.get(1).x(), GRASS + 1, spots.get(1).z() + 3);
+		ServerPlayer placer = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+		level.setBlock(placed, Blocks.COBBLESTONE.defaultBlockState(), FLAGS);
+		Services.watch().onPlaced(placer, level, placed, Blocks.COBBLESTONE.defaultBlockState());
+		// The third: the trace service refuses every edit round it (what it does while someone sees it).
+		Spot held = spots.get(2);
+		com.forzacode.a1016_02.core.TraceVeto veto = (lv, pos) -> Math.abs(pos.getX() - held.x()) <= 8 && Math.abs(pos.getZ() - held.z()) <= 16;
+		Services.traces().addVeto(veto);
+		// The fourth: worldgen built it already (kept, nothing in the land here).
+		Spot fourth = spots.get(3);
+		data.add(new Crumb(l.key(), fourth.index(), Tier.FAR, new BlockPos(fourth.x(), GRASS + 1, fourth.z()), 1, -1, false));
+		List<String> wrong = new ArrayList<>();
+		Line l2 = quiet(prefix + "s20@1,2/A", "s20", x0, z0 + 64, 0x32E9L, 0, 1);
+		Line l3 = quiet(prefix + "s18@1,3/A", "s18", x0, z0 + 128, 0x32EBL, 0, 0);
+		net.minecraft.world.level.chunk.LevelChunk inhabited = level.getChunk(l2.spots().getFirst().x() >> 4, l2.spots().getFirst().z() >> 4);
+		try {
+			CrumbLaying.Progress p = CrumbLaying.layLine(level, data, l, snap, c, CrumbLaying.INHABITED_MAX, true);
+			if (p.laid() != 1 || p.waiting() != 1 || p.done() != 3 || !data.laying(l.key())) {
+				wrong.add("first pass " + p + ", laying " + data.laying(l.key()));
+			}
+			Crumb first = data.line(l.key()).get(spots.get(0).index());
+			if (first == null || !level.getBlockState(first.at()).is(Blocks.BRICKS) || !lightAsPlanned(level, spots.get(0), first)) {
+				wrong.add("the first not laid with its light: " + first);
+			}
+			for (Spot s : List.of(spots.get(1), held, fourth)) {
+				if (bricksNear(level, s) > 0) {
+					wrong.add("bricks by " + s.index());
+				}
+			}
+			if (!data.layDone(l.key(), spots.get(1).index()) || data.layDone(l.key(), held.index())) {
+				wrong.add("done with: placed " + data.layDone(l.key(), spots.get(1).index()) + ", held " + data.layDone(l.key(), held.index()));
+			}
+			if (CrumbLaying.retry(level, data, snap, c, true) != 0) {
+				wrong.add("laid while refused");
+			}
+			Services.traces().removeVeto(veto);
+			int later = CrumbLaying.retry(level, data, snap, c, true);
+			Crumb laid = data.line(l.key()).get(held.index());
+			if (later != 1 || laid == null || !level.getBlockState(laid.at()).is(Blocks.BRICKS) || data.laying(l.key())) {
+				wrong.add("later: " + later + " laid, " + laid + ", still laying " + data.laying(l.key()));
+			}
+			if (bricksNear(level, spots.get(1)) > 0 || bricksNear(level, fourth) > 0) {
+				wrong.add("laid by the placed block or over worldgen's");
+			}
+			// Asleep: nothing; then a chunk lived in past the bound: its crumb left out, the rest laid.
+			CrumbData data2 = new CrumbData();
+			CrumbLaying.Progress asleep = CrumbLaying.layLine(level, data2, l2, snap, c, CrumbLaying.INHABITED_MAX, false);
+			if (asleep.laid() != 0 || asleep.waiting() != l2.spots().size()) {
+				wrong.add("asleep " + asleep);
+			}
+			inhabited.setInhabitedTime(CrumbLaying.INHABITED_MAX + 1);
+			int awake = CrumbLaying.retry(level, data2, snap, c, true);
+			if (awake != l2.spots().size() - 1 || data2.line(l2.key()).containsKey(l2.spots().getFirst().index()) || data2.laying(l2.key())) {
+				wrong.add("awake " + awake + " of " + l2.spots().size() + ", " + data2.line(l2.key()).keySet());
+			}
+			// Each laid with its light as planned: 20's plain torch on its pillar, 18's red one beside its trunk.
+			CrumbLaying.Progress whole = CrumbLaying.layLine(level, data2, l3, snap, c, CrumbLaying.INHABITED_MAX, true);
+			if (whole.laid() != l3.spots().size()) {
+				wrong.add("18's line " + whole);
+			}
+			for (Line line : List.of(l2, l3)) {
+				for (Spot sp : line.spots()) {
+					Crumb cr = data2.line(line.key()).get(sp.index());
+					if (cr != null && !lightAsPlanned(level, sp, cr)) {
+						wrong.add(line.kind() + " crumb " + sp.index() + " lit " + sp.lit() + ", its torch " + cr.torchAt() + " "
+								+ (cr.torchAt() == null ? "" : level.getBlockState(cr.torchAt())));
+					}
+				}
+			}
+		} finally {
+			Services.traces().removeVeto(veto);
+			inhabited.setInhabitedTime(0L);
+			Plans.forget(prefix);
+		}
+		helper.assertTrue(wrong.isEmpty(), "laying: " + wrong);
+		helper.succeed();
+	}
+
+	/** After wave 1 (FIX-R4-I): two rows past R4-C's laying rows, for a place worldgen builds late. */
+	private static final int ROW_LATE = 1216;
+
+	/**
+	 * A place of {@code kind} whose sign is (x, z) on the test land, its box a stub west of it, its start's seed the first
+	 * from {@code seed} whose place has a line (the share); of round 4 ({@code size}, hour 3) or kept before it (null).
+	 */
+	private static Decided.Decision place(String kind, int x, int z, long seed, Sc32Config c, @Nullable SizeClass size) {
+		long s = seed;
+		while (!CrumbLines.chosen(s, c.lineShare)) {
+			s++;
+		}
+		BlockPos sign = new BlockPos(x, GRASS + 1, z);
+		Start start = new Start(sign, Direction.WEST, 0, s);
+		BoundingBox box = new BoundingBox(x - 20, GRASS - 4, z - 8, x - 6, GRASS + 20, z + 8);
+		return new Decided.Decision(kind, ChunkPos.containing(sign), start, box, sign, sign.west(6), Direction.WEST, sign, GRASS, "made", size,
+				size == null ? 0.0 : 3.0);
+	}
+
+	/**
+	 * The crumb seam after wave 1: the index asks the kit for a site's state now ({@code CrumbIndex.exists}: a pending
+	 * place has no line; once worldgen builds it, it has); a site worldgen builds is handed to the server thread
+	 * ({@code Decided.takeBuilt}); its line is planned off the server thread ({@code CrumbIndex.ofPlace} on a worker, as
+	 * {@code CrumbLaying.built} plans it) and the first {@code lay} of the place then only lays: every crumb laid, and the
+	 * server thread's CPU for that call under 5 ms (machine-scaled, {@link CostBudget}). The numbers are logged.
+	 */
+	@GameTest(environment = ENV, maxTicks = 400)
+	public void aPlaceWorldgenBuildsLateIsHandedOverAndItsFirstLayOnlyLays(GameTestHelper helper) throws Exception {
+		ServerLevel level = helper.getLevel();
+		int x0 = X0;
+		Sc32Config c = new Sc32Config();
+		// A row whose corridors the test land leaves a line on (a village or a place of the test land near one stops it short).
+		int row = BASE_Z + ROW_LATE;
+		for (int k = 0; k < 16; k++, row += 128) {
+			Snapshot probe = snapshot(new BlockPos(x0 + 100_000, 0, row + 32));
+			if (SelfCreated4ArrivalTests.plannedSpots(level, place("s16", x0, row, 0x5A7E0L, c, null), probe, c, Terrains.noise(level)) >= 2
+					&& SelfCreated4ArrivalTests.plannedSpots(level, place("s16", x0, row + 64, 0x5A7F0L, c, SizeClass.SMALL), probe, c, Terrains.noise(level)) >= 2) {
+				break;
+			}
+		}
+		int z0 = row;
+		int z1 = z0 + 64;
+		Snapshot snap = snapshot(new BlockPos(x0 + 100_000, 0, z0 + 32));
+		Decided.Decision warm = place("s16", x0, z0, 0x5A7E0L, c, null);
+		Decided.Decision late = place("s16", x0, z1, 0x5A7F0L, c, SizeClass.SMALL);
+		prepare(level, List.of(corridorBox(x0, z0), corridorBox(x0, z1)), true);
+		flat(level, corridorBox(x0, z0));
+		flat(level, corridorBox(x0, z1));
+		Snapshot due = new Snapshot(true, Stage.TRACES, snap.spawn(), snap.seed(), snap.salt(), Map.of(), true, 50.0, new Sc34Config());
+		String prefix = CrumbLines.prefix(snap.seed(), snap.salt());
+		List<String> wrong = new ArrayList<>();
+		CrumbData data = new CrumbData();
+		try {
+			Decided.put(warm);
+			Decided.put(late);
+			if (CrumbIndex.exists(late) || CrumbLaying.lay(level, data, late, snap, c, CrumbLaying.INHABITED_MAX, true).laid() != 0) {
+				wrong.add("a pending place has a line");
+			}
+			if (Decided.atGeneration(late, due, true) != Sites.State.BUILT || !CrumbIndex.exists(late)) {
+				wrong.add("built by worldgen but no place: " + Decided.state(late));
+			}
+			List<Decided.Decision> handed = Decided.takeBuilt();
+			if (handed.stream().noneMatch(d -> d.kind().equals(late.kind()) && d.chunk().equals(late.chunk()))) {
+				wrong.add("not handed to the server thread: " + handed);
+			}
+			// Planned on a worker (the region's decisions, the villages, the footing over the noise), as CrumbLaying.built does.
+			long[] planMs = new long[2];
+			List<Line> lines = List.of();
+			for (int i = 0; i < 2; i++) {
+				Decided.Decision d = i == 0 ? warm : late;
+				long t0 = System.nanoTime();
+				lines = CompletableFuture.supplyAsync(() -> CrumbIndex.ofPlace(level, d, snap, c, Terrains.noise(level)), Util.backgroundExecutor())
+						.get(30, TimeUnit.SECONDS);
+				planMs[i] = (System.nanoTime() - t0) / 1_000_000;
+				if (lines.isEmpty() || lines.getFirst().spots().size() < 2) {
+					wrong.add("no line planned for " + CrumbIndex.placeId(d) + ": " + lines);
+				}
+			}
+			// The warm-up place's first lay (class loading, the JIT's first pass), then the late place's first lay, timed.
+			CrumbLaying.Progress first = CrumbLaying.lay(level, data, warm, snap, c, CrumbLaying.INHABITED_MAX, true);
+			long t0 = CpuClock.nanos();
+			CrumbLaying.Progress p = CrumbLaying.lay(level, data, late, snap, c, CrumbLaying.INHABITED_MAX, true);
+			double layMs = (CpuClock.nanos() - t0) / 1e6;
+			if (!lines.isEmpty()) {
+				Line line = lines.getFirst();
+				if (first.laid() < 2 || p.laid() != line.spots().size() || p.waiting() != 0 || data.laying(line.key())) {
+					wrong.add("laid: warm-up " + first + ", late " + p + " of " + line.spots().size());
+				}
+				for (Spot sp : line.spots()) {
+					Crumb cr = data.line(line.key()).get(sp.index());
+					if (cr == null || !level.getBlockState(cr.at()).is(Blocks.BRICKS)) {
+						wrong.add("crumb " + sp.index() + " not laid: " + cr);
+					}
+				}
+			}
+			double budget = CostBudget.of(5.0);
+			Sc2RealNoise.log(String.format(java.util.Locale.ROOT, "s32 a late place: planned on a worker in %d / %d ms (wall, the first two places); its first lay "
+					+ "on the server thread %.3f ms of %s (%d crumbs; budget %.1f ms, %s)", planMs[0], planMs[1], layMs, CpuClock.kind(), p.laid(), budget,
+					CostBudget.note(5.0)));
+			if (layMs > budget) {
+				wrong.add(String.format(java.util.Locale.ROOT, "the first lay cost %.3f ms of the server thread (budget %.1f)", layMs, budget));
+			}
+		} finally {
+			Decided.forget(warm.kind(), warm.chunk());
+			Decided.forget(late.kind(), late.chunk());
+			Plans.forget(prefix + CrumbIndex.placeId(warm));
+			Plans.forget(prefix + CrumbIndex.placeId(late));
+		}
+		helper.assertTrue(wrong.isEmpty(), "a late place's line: " + wrong);
+		helper.succeed();
+	}
+
+	/**
+	 * FIX-R4-I's path end to end on the world's own data, in a test environment of its own (it moves the world's stage and
+	 * clock): a place of round 4 built by worldgen when its start chunk generates late (the world at Traces and 50 played
+	 * hours, the live snapshot) is handed over by the kit; the server's own tick ({@code S32}) takes it, its line is planned
+	 * on a worker ({@code CrumbLaying.built}) and laid a tick or so later ({@code layPlanned}, then {@code lay} with the live
+	 * snapshot and config) into the world's own crumb data: every crumb of its line laid on the land made for it, as
+	 * bricks. Nothing of it is called by the test.
+	 */
+	@GameTest(environment = "a1016_02:world/sc4_late", maxTicks = 600)
+	public void aPlaceWorldgenBuildsLateIsLaidByTheServersOwnTick(GameTestHelper helper) {
+		ServerLevel level = helper.getLevel();
+		net.minecraft.server.MinecraftServer server = level.getServer();
+		LiveWorld world = LiveWorld.keep(server);
+		Decided.Decision[] late = {null};
+		String[] key = {null};
+		String[] prefix = {null};
+		int[] waited = {0};
+		boolean[] begun = {false};
+		String[] firstRefusal = {null};
+		Runnable cleanup = () -> {
+			if (late[0] != null) {
+				Decided.forget(late[0].kind(), late[0].chunk());
+				Plans.forget(prefix[0] + CrumbIndex.placeId(late[0]));
+			}
+			if (key[0] != null) {
+				CrumbData.get(server).finishLaying(key[0]);
+			}
+			world.restore();
+		};
+		helper.runAtTickTime(590, cleanup);
+		helper.succeedWhen(() -> {
+			if (!begun[0]) {
+				// The world ready for crumbs first (its spawn known, its plans read: the first test of a run may come before).
+				world.stage(Stage.TRACES);
+				world.hours(50.0);
+				Snapshot snap = Snapshot.current();
+				Sc32Config c = S32.config();
+				String notYet = CrumbFeature.refusal(snap, c);
+				if (notYet != null && firstRefusal[0] == null) {
+					firstRefusal[0] = notYet + " at tick " + server.getTickCount();
+					System.out.println("[a1016] s32 a late place: the world not ready for crumbs yet: " + firstRefusal[0]);
+				}
+				helper.assertTrue(notYet == null && snap.clockOpen(), "the world not ready for crumbs: " + notYet);
+				begun[0] = true;
+				try {
+					BlockPos spawn = snap.spawn();
+					// A place whose line the kit plans with two crumbs or more on the test land (its villages and places leave room).
+					Decided.Decision d = null;
+					for (int tries = 0; d == null && tries < 40; tries++) {
+						int x = spawn.getX() + 16 * ThreadLocalRandom.current().nextInt(240_000, 270_000);
+						Decided.Decision probe = place("s16", x, spawn.getZ(), 0x5A800L + tries * 7919L, c, SizeClass.SMALL);
+						if (SelfCreated4ArrivalTests.plannedSpots(level, probe, snap, c, Terrains.noise(level)) >= 2) {
+							d = probe;
+						}
+					}
+					if (d == null) {
+						throw new IllegalStateException("no place with a line of two crumbs on the test land in 40 tries");
+					}
+					late[0] = d;
+					prefix[0] = CrumbLines.prefix(snap.seed(), snap.salt());
+					key[0] = CrumbLines.key(snap.seed(), snap.salt(), CrumbIndex.placeId(d), 'A');
+					flatToward(level, d.sign(), spawn, 640);
+					Decided.put(d);
+					// Its start chunk generating now, its hour come: built, and handed over to the server thread.
+					if (Decided.atGeneration(d, snap, true) != Sites.State.BUILT || !CrumbIndex.exists(d)) {
+						throw new IllegalStateException("not built by worldgen: " + Decided.state(d));
+					}
+				} catch (RuntimeException e) {
+					cleanup.run();
+					throw e;
+				}
+				helper.assertTrue(false, "handed over");
+			}
+			waited[0]++;
+			// The line is planned on a worker: a game test server runs its ticks back to back, so each tick leaves the time a
+			// playing server leaves between two (600 ticks were about a second of wall time: a busy worker pool missed it).
+			SelfCreated4ArrivalTests.pump(level);
+			Line line = CrumbIndex.fixed(key[0]);
+			CrumbData data = CrumbData.get(server);
+			boolean done = line != null && line.spots().size() >= 2;
+			if (done) {
+				for (Spot sp : line.spots()) {
+					done &= data.layDone(key[0], sp.index());
+				}
+			}
+			helper.assertTrue(done, "not laid yet (" + waited[0] + " ticks): " + (line == null ? "no line fixed" : data.line(key[0]).size() + " of " + line.spots().size())
+					+ "; waiting for the crumbs " + com.forzacode.a1016_02.world.sc2.s32.CrumbLaying.waiting() + ", refused now: "
+					+ CrumbFeature.refusal(Snapshot.current(), S32.config()));
+			for (Spot sp : line.spots()) {
+				Crumb cr = data.line(key[0]).get(sp.index());
+				helper.assertTrue(cr != null && level.getBlockState(cr.at()).is(Blocks.BRICKS), "crumb " + sp.index() + " not laid: " + cr);
+			}
+			System.out.println("[a1016] s32 a late place laid by the server's own tick in " + waited[0] + " ticks: " + line.spots().size() + " crumbs");
+			cleanup.run();
+		});
+	}
+
+	/** What worldgen's crumbs keep out of in these chunks (structures referenced, old scars planned): for a failure's message. */
+	private static String keptOut(ServerLevel level, List<ChunkPos> chunks) {
+		List<String> out = new ArrayList<>();
+		com.forzacode.a1016_02.world.gen.ScarContext scars = com.forzacode.a1016_02.world.gen.ScarContext.current();
+		com.forzacode.a1016_02.world.gen.ScarPlanner planner = scars == null ? null : scars.planner(level);
+		for (ChunkPos c : chunks) {
+			for (var start : level.structureManager().startsForStructure(c.x(), c.z(), st -> true)) {
+				out.add(c + " start " + level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE).getKey(start.getStructure())
+						+ " " + start.getBoundingBox());
+			}
+			if (planner != null) {
+				for (var plan : planner.pointPlansTouching(c)) {
+					out.add(c + " scar " + plan.footprint());
+				}
+				planner.areaPlanAt(c.getMiddleBlockX(), c.getMiddleBlockZ()).ifPresent(plan -> out.add(c + " area scar " + plan.footprint()));
+			}
+		}
+		return "kept out of: " + (out.size() > 8 ? out.subList(0, 8) + " (" + out.size() + ")" : out);
+	}
+
+	/** Bricks within 12 of a spot's point over the land. */
+	private static int bricksNear(ServerLevel level, Spot s) {
+		int n = 0;
+		for (BlockPos p : BlockPos.betweenClosed(s.x() - 12, GRASS + 1, s.z() - 12, s.x() + 12, GRASS + 3, s.z() + 12)) {
+			n += level.getBlockState(p).is(Blocks.BRICKS) ? 1 : 0;
+		}
+		return n;
 	}
 
 	// --- 32b and 32c ---
@@ -984,7 +1526,8 @@ public class SelfCreated3CrumbTests {
 			long t0 = System.nanoTime();
 			List<Line> lines = CrumbLines.plan(f, others, spawn.getX(), spawn.getZ(), c, world.seed(), 7L, s -> foot.apply(s).isPresent());
 			PLANNING.add(System.nanoTime() - t0);
-			int planned = f.fixed() != null ? f.fixed().length : 3;
+			// Round 4: one line a place at most, for the share the config gives, none for 19.
+			int planned = f.fixed() != null || c.linesPerPlace <= 0 || !CrumbLines.chosen(f.seed(), c.lineShare) ? 0 : 1;
 			List<int[]> out = new ArrayList<>();
 			// [0] a line's tally row: lines 1, followable, dropped, crumbs; then the crumbs' points.
 			long dropped = planned - lines.size();
@@ -1002,7 +1545,8 @@ public class SelfCreated3CrumbTests {
 				int last = 0;
 				for (int i = 0; i < placed.size() && ok; i++) {
 					Tier tier = Tier.values()[placed.get(i)[1]];
-					int allowed = i == 0 ? CrumbLines.FIRST + l.maxGap(Tier.NEAR) + ownSpan(l) : l.maxGap(tier);
+					int first = l.sparse() ? l.firstFrom() + CrumbLines.FIRST_JITTER : CrumbLines.FIRST;
+					int allowed = i == 0 ? first + l.maxGap(Tier.NEAR) + ownSpan(l) : l.maxGap(tier);
 					ok = placed.get(i)[0] - last <= allowed;
 					last = placed.get(i)[0];
 				}

@@ -18,9 +18,10 @@ import net.minecraft.world.phys.Vec3;
  * Dev only: the kit's exhibit {@code 00f}, the error sign's grammar ({@link Fault}) on gallery land, judged as every
  * place's sign is (D-110: {@link Gallery#signViews} at 64, 128 and 200, noon and midnight): a 32-wide lighting fault on
  * level grass among trees (the sign point), a 16-wide one on a hill's slope, a 16-wide cut on the hilltop with its own
- * fault, and a 16-wide one on a shallow sea (waterlogged). Registered with the demo kind (development only).
+ * fault, and a 16-wide one on a shallow sea (waterlogged). Registered with the demo kind (development only). And the
+ * night views every kind's quiet sign is shot from (round 4, D-132: {@link #quietViews}).
  */
-final class FaultGallery {
+public final class FaultGallery {
 	static final long SEED = 0xF0F0L;
 
 	private FaultGallery() {
@@ -71,6 +72,35 @@ final class FaultGallery {
 		views.add(Gallery.View.looking("fog_night", Gallery.groundEye(level, ox - 127.5, oz + 0.5), new Vec3(ox + 0.5, g + 2, oz + 0.5), Gallery.NIGHT,
 				Gallery.Sky.FOG_NIGHT, false).noted("128 out, a fog night at full"));
 		return new Gallery.Placed(box, views, List.of());
+	}
+
+	/** The distances of the quiet sign's views (D-132: it reads at 64, at most faintly at 96, not at 200). */
+	public static final int[] QUIET_DISTANCES = {64, 96, 128, 200};
+
+	/**
+	 * Round 4's quiet sign (docs/SELF_CREATED_2_R4.md, D-132, R4-S), as {@link Gallery#signViews} shoots a sign: from
+	 * {@code Gallery.EYE} over the land at 64, 96, 128 and 200 out from the sign point along {@code facing}, looking at it
+	 * {@code lookUp} over it, at midnight ({@code n64} ... {@code n200}); with {@code day}, {@code d64} at noon first (the
+	 * control).
+	 */
+	public static List<Gallery.View> quietViews(ServerLevel level, BlockPos sign, Direction facing, double lookUp, boolean day) {
+		return quietViews(level, sign, facing, lookUp, day, "");
+	}
+
+	/** {@link #quietViews(ServerLevel, BlockPos, Direction, double, boolean)} with each view's name after {@code prefix}. */
+	public static List<Gallery.View> quietViews(ServerLevel level, BlockPos sign, Direction facing, double lookUp, boolean day, String prefix) {
+		Vec3 at = Vec3.atBottomCenterOf(sign).add(0, lookUp, 0);
+		List<Gallery.View> views = new ArrayList<>();
+		for (int d : QUIET_DISTANCES) {
+			Vec3 spot = Gallery.out(Vec3.atBottomCenterOf(sign), facing, 0, d);
+			Vec3 eye = Gallery.groundEye(level, spot.x, spot.z);
+			if (day && d == 64) {
+				views.add(Gallery.View.looking(prefix + "d64", eye, at, Gallery.NOON, Gallery.Sky.CLEAR, false).noted("64 out, noon (the control)"));
+			}
+			views.add(Gallery.View.looking(prefix + "n" + d, eye, at, Gallery.NIGHT, Gallery.Sky.CLEAR, false).noted(d + " out, midnight, the quiet fault at "
+					+ Fault.quietLevel()));
+		}
+		return views;
 	}
 
 	/** Loads (generates) every chunk of the box, so the props write into made land. */

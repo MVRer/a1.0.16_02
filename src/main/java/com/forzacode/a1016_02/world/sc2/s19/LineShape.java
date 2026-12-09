@@ -22,6 +22,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * One segment of feature 19 as a {@link Shape} (docs/SELF_CREATED_2.md, 19; the layout is {@link LinePlan}'s): every
  * cell of its ribs and panels from its bottom to its top is set, through whatever was there (land, trees, water, caves,
@@ -55,9 +57,15 @@ public final class LineShape implements Shape {
 	 * {@value #LIT_REACH} out on each side of the wall at the ground (waterlogged on water): at night a dotted line of lit
 	 * squares runs straight to the horizon, the black wall between each pair; 4 (FIX-R3-B, R3A-4), each hole the light: a
 	 * ring of the land's stone round it in the wall, light blocks in the opening's air and on its sill cells either side, and the lit foot's land pale (gravel or
-	 * the land's stone where it was grass or dirt: block light reads coarse dirt brown and dim).
+	 * the land's stone where it was grass or dirt: block light reads coarse dirt brown and dim); 5 (round 4, R4-S, D-132,
+	 * docs/SELF_CREATED_2_R4.md), the sign quiet, every block but the lights as 4 builds it (every hole's stone ring and
+	 * pale foot): the lights (the lit foot, up the wall's foot, in the opening) only at the way in (the opening nearest the
+	 * origin, {@link LinePlan.Segment#firstHole}) and only in the chunk-aligned 16 x 16 holding it ({@link #wayInSquare}),
+	 * at {@link Fault#quietLevel}, over the land's plants ({@link Fault#quiet}): no dotted line of lit squares.
 	 */
-	public static final int VERSION = 4;
+	public static final int VERSION = 5;
+	/** Version 5 (R4-S, D-132): the quiet sign. */
+	public static final int QUIET_FROM = 5;
 	/** Version 2: no panel stands higher than this (unless the land under it is within 16 of it). */
 	public static final int PANELS_UNDER = 192;
 	private static final BlockState FILL = Blocks.OBSIDIAN.defaultBlockState();
@@ -201,6 +209,14 @@ public final class LineShape implements Shape {
 		return Math.min(s.top(), Math.min(top, Math.max(PANELS_UNDER, ground + 16)));
 	}
 
+	/** Its size class (docs/SELF_CREATED_2_R4.md, D-128). */
+	public static final com.forzacode.a1016_02.world.sc2.kit.SizeClass SIZE_CLASS = com.forzacode.a1016_02.world.sc2.kit.SizeClass.LARGE;
+
+	@Override
+	public com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass() {
+		return SIZE_CLASS;
+	}
+
 	@Override
 	public BoundingBox box() {
 		return new BoundingBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
@@ -271,12 +287,33 @@ public final class LineShape implements Shape {
 		if (version >= 4) {
 			paleFoot(w, clip);
 		}
+		// Version 5 (D-132): the lights at the way in's opening only, in its chunk, quiet.
+		BoundingBox only = wayInSquare();
+		int level = only == null ? Fault.LEVEL : Fault.quietLevel();
 		if (version >= 3) {
-			litFoot(w, clip);
+			litFoot(w, clip, only, level);
 		}
 		if (version >= 4) {
-			litHoles(w, clip);
+			litHoles(w, clip, only, level);
 		}
+	}
+
+	/**
+	 * Version {@value #QUIET_FROM}'s one lit square (D-132): the chunk-aligned 16 x 16 holding the way in (the opening
+	 * nearest the origin), the box's heights; what it lights stays in the box ({@value #LIT_REACH} either side of the
+	 * plane). Null before.
+	 */
+	@Override
+	public @Nullable BoundingBox quietSquare() {
+		return wayInSquare();
+	}
+
+	/** {@link #quietSquare}: the chunk holding the way in's opening (version {@value #QUIET_FROM}), else null. */
+	public @Nullable BoundingBox wayInSquare() {
+		if (version < QUIET_FROM) {
+			return null;
+		}
+		return Fault.chunkSquare(entrance.getX(), entrance.getZ(), box.minY(), box.maxY());
 	}
 
 	/**
@@ -326,6 +363,14 @@ public final class LineShape implements Shape {
 	 * blocks are no obstacle: the way through stays open.
 	 */
 	public List<BlockPos> litHoles(Writer w, BoundingBox clip) {
+		return litHoles(w, clip, null, Fault.LEVEL);
+	}
+
+	/**
+	 * {@link #litHoles(Writer, BoundingBox)} with the lights at {@code level}, and where {@code only} is given (version 5)
+	 * the lights only at the way in's opening and in {@code only}; every hole's ring as before.
+	 */
+	List<BlockPos> litHoles(Writer w, BoundingBox clip, @Nullable BoundingBox only, int level) {
 		List<BlockPos> out = new ArrayList<>();
 		LinePlan.Segment s = segment;
 		for (int hole : s.holes()) {
@@ -335,17 +380,22 @@ public final class LineShape implements Shape {
 					w.set(cell, ringStone(cell.getY()));
 				}
 			}
+			if (only != null && hole != s.firstHole()) {
+				continue;
+			}
 			for (int t = hole; t <= hole + 1; t++) {
 				for (int a = s.plane() - 1; a <= s.plane() + 1; a++) {
-					for (int y = at[0]; y <= (a == s.plane() ? at[0] + 1 : at[0]); y++) {
+					// Version 5: a sill's light one higher, so the cell over the land beside the wall takes worldgen's snow.
+					int sill = only != null ? at[0] + 1 : at[0];
+					for (int y = a == s.plane() ? at[0] : sill; y <= (a == s.plane() ? at[0] + 1 : sill); y++) {
 						int x = s.x(t, a);
 						int z = s.z(t, a);
-						if (!clip.isInside(x, y, z) || !w.inside(x, y, z)) {
+						if (!clip.isInside(x, y, z) || !w.inside(x, y, z) || only != null && !only.isInside(x, y, z)) {
 							continue;
 						}
 						BlockState here = w.get(x, y, z);
 						boolean water = here.is(Blocks.WATER);
-						if ((here.isAir() || water) && w.set(x, y, z, Fault.lightOf(Fault.LEVEL, water))) {
+						if ((here.isAir() || water) && w.set(x, y, z, Fault.lightOf(level, water))) {
 							out.add(new BlockPos(x, y, z));
 						}
 					}
@@ -360,10 +410,22 @@ public final class LineShape implements Shape {
 	 * {@value #LIT_REACH} beside it ({@link #litSquares}), looking down from over the land there. Returns the lights set.
 	 */
 	public List<BlockPos> litFoot(Writer w, BoundingBox clip) {
+		return litFoot(w, clip, null, Fault.LEVEL);
+	}
+
+	/**
+	 * {@link #litFoot(Writer, BoundingBox)} with the wall's lights at {@code level}, and where {@code only} is given
+	 * (version 5) only at the way in's opening, only in {@code only}, the squares by the quiet fault ({@link Fault#quiet}).
+	 */
+	List<BlockPos> litFoot(Writer w, BoundingBox clip, @Nullable BoundingBox only, int level) {
 		List<BlockPos> out = new ArrayList<>();
 		for (int hole : segment.holes()) {
-			for (BoundingBox square : litSquares(hole)) {
-				if (!square.intersects(clip)) {
+			if (only != null && hole != segment.firstHole()) {
+				continue;
+			}
+			for (BoundingBox whole : litSquares(hole)) {
+				BoundingBox square = only == null ? whole : intersection(whole, only);
+				if (square == null || !square.intersects(clip)) {
 					continue;
 				}
 				int fromY = Integer.MIN_VALUE;
@@ -372,7 +434,8 @@ public final class LineShape implements Shape {
 						fromY = Math.max(fromY, Math.max(w.ground(x, z), w.surface(x, z)));
 					}
 				}
-				out.addAll(Fault.light(w, square, Math.min(fromY + 16, segment.top())));
+				int from = Math.min(fromY + 16, segment.top());
+				out.addAll(only == null ? Fault.light(w, square, from) : Fault.quiet(w, square, from, true));
 			}
 			// Up the wall's foot on both faces beside the opening, so the black face itself stands lit (a lit square on
 			// level land is edge-on from a walker's eye: R3-0's note).
@@ -384,9 +447,12 @@ public final class LineShape implements Shape {
 						int x = segment.x(t, segment.plane() + side);
 						int z = segment.z(t, segment.plane() + side);
 						int y = low + up;
+						if (only != null && !only.isInside(x, y, z)) {
+							continue;
+						}
 						BlockState here = w.get(x, y, z);
 						boolean water = here.is(Blocks.WATER) && y <= wet;
-						if (w.inside(x, y, z) && (here.isAir() || water) && w.set(x, y, z, Fault.lightOf(Fault.LEVEL, water))) {
+						if (w.inside(x, y, z) && (here.isAir() || water) && w.set(x, y, z, Fault.lightOf(level, water))) {
 							out.add(new BlockPos(x, y, z));
 						}
 					}
@@ -417,6 +483,15 @@ public final class LineShape implements Shape {
 	/** The ring's block: the land's own stone (pale under block light; deepslate would read dark). */
 	public static BlockState ringStone(int y) {
 		return STONE;
+	}
+
+	/** The part two boxes share, or null. */
+	private static @Nullable BoundingBox intersection(BoundingBox a, BoundingBox b) {
+		if (!a.intersects(b)) {
+			return null;
+		}
+		return new BoundingBox(Math.max(a.minX(), b.minX()), Math.max(a.minY(), b.minY()), Math.max(a.minZ(), b.minZ()), Math.min(a.maxX(), b.maxX()),
+				Math.min(a.maxY(), b.maxY()), Math.min(a.maxZ(), b.maxZ()));
 	}
 
 	/** Version 3: the two squares of the lit foot at the opening whose first cell along the axis is {@code hole} (one each side). */

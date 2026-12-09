@@ -48,8 +48,8 @@ import org.jspecify.annotations.Nullable;
  * saw, or they went home): that night the line's farthest far crumb still standing is moved, every block of it
  * ({@code world:s32/pull}), to {@code k} to {@code l} from their base on the straight line from the base toward the
  * nearest crumb they saw, out of everyone's view, on clear footing, never within {@value #PLACED_CLEAR} of a block a
- * player placed, never within {@code n} of any base; the next such night the next one 64 farther out on the same line.
- * At most one a day a player, {@code m} a line.</li>
+ * player placed, never within {@code n} of any base; the next such night the next one 64 farther out on the same line
+ * (a quiet line of round 4: its own spacing farther, {@link #spurStep}). At most one a day a player, {@code m} a line.</li>
  * </ul>
  * Each is one of the second wave's moments for the director (R3-P, D-119): it waits while a player it comes to is in
  * their wave gap ({@code Director.waveMomentMay}) and starts their gap when it comes ({@code Director.waveMoment}): the
@@ -375,7 +375,7 @@ public final class CrumbRules {
 			}
 			int step = data.spur(o.line(), player);
 			int distance = step == 0 ? c.pullMin + (int) Math.floorMod(CrumbLines.mix(player.getLeastSignificantBits(), day), Math.max(1, c.pullMax - c.pullMin + 1))
-					: step + SPUR_STEP;
+					: step + spurStep(line(o.line()), step);
 			BlockPos to = spot(level, homes, base.get(), o.nearest(), distance, far, c);
 			if (to == null) {
 				lastPull = "no footing";
@@ -392,6 +392,15 @@ public final class CrumbRules {
 			lastPull = "in view";
 		}
 		return lastPull;
+	}
+
+	/**
+	 * How much farther out a spur's next step goes than its last ({@code from}, its distance from the base):
+	 * {@value #SPUR_STEP} for round 3's lines; a quiet line's (version 3) own spacing, a hash of the line and the step,
+	 * as its crumbs stand apart (R4-C).
+	 */
+	public static int spurStep(@Nullable Line line, int from) {
+		return line != null && line.sparse() ? line.gap(0x5B00L + from) : SPUR_STEP;
 	}
 
 	/** The line's far post farthest from its place that still stands where it was built. */

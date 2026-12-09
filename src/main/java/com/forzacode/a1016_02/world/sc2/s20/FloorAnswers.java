@@ -232,23 +232,37 @@ public final class FloorAnswers {
 	}
 
 	/**
-	 * True for a lit floor (version 3, R3-3): a fault light over the floor in the building's chunk, or the floor gone
-	 * dark today (its lights taken). The building's chunk is the last 20b v2 takes.
+	 * True for a lit floor (version 3, R3-3; version 4, R4-S): a fault light over the floor in the building's chunk (version
+	 * 3 lights it all; the building's chunk is the last 20b v2 takes) or in the chunk holding the doorway's outside cell
+	 * (version 4 lights only that one, {@link FloorShape#wayInSquare}), or the floor gone dark today (its lights taken).
 	 */
 	boolean lit(ServerLevel level, Remains.Place place) {
-		if (darkDay.containsKey(place) || darks.containsKey(place)) {
-			return true;
-		}
+		return darkDay.containsKey(place) || darks.containsKey(place) || litFloor(level, place);
+	}
+
+	/**
+	 * True if a fault light stands over the floor in the building's chunk or in the chunk holding the doorway's outside
+	 * cell (what {@link #lit} reads of the world; the chunks must be loaded).
+	 */
+	public static boolean litFloor(ServerLevel level, Remains.Place place) {
+		int y = FloorShape.floorOf(place).minY() + 1;
 		ChunkPos home = ChunkPos.containing(place.anchor());
-		if (!level.hasChunk(home.x(), home.z())) {
+		ChunkPos door = FloorShape.wayInChunk(place);
+		return litIn(level, home, y) || !door.equals(home) && litIn(level, door, y);
+	}
+
+	/** True if a fault light stands over the floor ({@code y} or one over it: the quiet fault's over a plant) in this chunk. */
+	private static boolean litIn(ServerLevel level, ChunkPos chunk, int y) {
+		if (!level.hasChunk(chunk.x(), chunk.z())) {
 			return false;
 		}
-		int y = FloorShape.floorOf(place).minY() + 1;
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
-		for (int x = home.getMinBlockX(); x <= home.getMaxBlockX(); x++) {
-			for (int z = home.getMinBlockZ(); z <= home.getMaxBlockZ(); z++) {
-				if (com.forzacode.a1016_02.world.sc2.kit.Fault.isLight(level.getBlockState(at.set(x, y, z)))) {
-					return true;
+		for (int x = chunk.getMinBlockX(); x <= chunk.getMaxBlockX(); x++) {
+			for (int z = chunk.getMinBlockZ(); z <= chunk.getMaxBlockZ(); z++) {
+				for (int over = y; over <= y + 1; over++) {
+					if (com.forzacode.a1016_02.world.sc2.kit.Fault.isLight(level.getBlockState(at.set(x, over, z)))) {
+						return true;
+					}
 				}
 			}
 		}

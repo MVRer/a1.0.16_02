@@ -26,9 +26,10 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
  * ground, plants and snow and leaves cleared) are the land's and stay. Never a wall torch, never the shrine (no mossy
  * cobblestone anywhere): those are other features' grammar.
  * <p>
- * Versions (R12-2): these are the things of {@link CrumbLines#VERSION} 1; a line keeps the version it was fixed with, so
- * a later version adds its things here by {@code spot.line().version()} and goes on building version 1 for the lines
- * fixed with it.
+ * Versions (R12-2): a line keeps the version it was fixed with, so a later version adds its things here by
+ * {@code spot.line().version()} and goes on building the earlier ones for the lines fixed with them. Version 2 (FIX-R3-C)
+ * stands the one-block far things two high; version 3 ({@link CrumbLines#SPARSE}, round 4's quiet line) has far things
+ * only, one block again, 20's torch under the lights' ration, never the pillar form in water.
  */
 public final class CrumbShapes {
 	private CrumbShapes() {
@@ -200,7 +201,8 @@ public final class CrumbShapes {
 	 * (FIX-R3-C: on real land a lone block hid from the crumb before it; the same block, one more).
 	 */
 	static int farTall(Spot spot) {
-		return spot.line().version() >= CrumbFooting.RISES_FROM ? 2 : 1;
+		// Version 3 (R4-C, D-131): single old blocks again.
+		return spot.line().version() >= CrumbFooting.RISES_FROM && !spot.line().sparse() ? 2 : 1;
 	}
 
 	private static void brick(List<Cell> out, Tier tier, Spot spot, int x, int y, int z) {
@@ -310,11 +312,13 @@ public final class CrumbShapes {
 	private static void floor(List<Cell> out, Tier tier, Spot spot, Direction toPlace, int x, int y, int z) {
 		switch (tier) {
 			case FAR -> {
-				// The first night's pillar.
+				// The first night's pillar (version 3: its torch under the lights' ration, as the others' red ones).
 				for (int dy = 0; dy < 3; dy++) {
 					own(out, x, y + dy, z, DIRT);
 				}
-				own(out, x, y + 3, z, TORCH);
+				if (!spot.line().sparse() || spot.lit()) {
+					own(out, x, y + 3, z, TORCH);
+				}
 			}
 			case MID -> {
 				// A test floor in miniature: a 3 x 3 of grass raised one and dead flat, a cobblestone block and its torch.

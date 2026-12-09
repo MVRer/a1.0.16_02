@@ -32,7 +32,7 @@ final class ArchiveGallery {
 	static final long SEED = 0x17A2C4E5L;
 
 	private enum Kind {
-		HALL, DARK, WELL, SIGN
+		HALL, DARK, WELL, SIGN, QUIET
 	}
 
 	private ArchiveGallery() {
@@ -48,6 +48,10 @@ final class ArchiveGallery {
 		Gallery.register(new Gallery.Exhibit("17t", "17", (level, origin, seed) -> place(level, origin, false, Kind.SIGN, now)));
 		Gallery.register(new Gallery.Exhibit("17t3", "17", (level, origin, seed) -> place(level, origin, false, Kind.SIGN, 3)));
 		Gallery.register(new Gallery.Exhibit("17n2", "17", (level, origin, seed) -> place(level, origin, false, Kind.DARK, 2)));
+		// Round 4 (R4-S, D-132): the quiet sign from 64, 96, 128 and 200 at midnight.
+		Gallery.register(new Gallery.Exhibit("q17", "17", (level, origin, seed) -> place(level, origin, false, Kind.QUIET, now)));
+		Gallery.register(new Gallery.Exhibit("q17_lo", "17", (level, origin, seed) -> com.forzacode.a1016_02.world.sc2.kit.Fault.quietAs(
+				com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET - 2, () -> place(level, origin, false, Kind.QUIET, now))));
 	}
 
 	/** A camera point in the plan's local coordinates (cell corners at whole numbers, as {@link ArchivePlan#at}). */
@@ -80,7 +84,7 @@ final class ArchiveGallery {
 		// exhibit: its views run out over the land in front).
 		ArchivePlan flat = ArchivePlan.of(start, Live.terrain(level));
 		ArchivePlan.Tunnel way = flat.tunnels[0];
-		if (kind != Kind.SIGN) {
+		if (kind != Kind.SIGN && kind != Kind.QUIET) {
 			BlockPos hillAt = flat.at(way.left(), 0, flat.tunnelF0 + way.mouth() - 34);
 			GalleryProps.hill(level, new BlockPos(hillAt.getX(), origin.getY(), hillAt.getZ()), 72, 46);
 		}
@@ -127,6 +131,12 @@ final class ArchiveGallery {
 			case DARK -> darkViews(plan, views);
 			case WELL -> wellViews(level, plan, views, frames);
 			case SIGN -> signViews(level, plan, views);
+			case QUIET -> {
+				if (plan.well != null) {
+					Live.settleLight(level, plan.box());
+					views.addAll(com.forzacode.a1016_02.world.sc2.kit.FaultGallery.quietViews(level, plan.well.sign(), plan.frame.facing(), 2.0, false));
+				}
+			}
 		}
 		return new Gallery.Placed(plan.box(), views, frames);
 	}

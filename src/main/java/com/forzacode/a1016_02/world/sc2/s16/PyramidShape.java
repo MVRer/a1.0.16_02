@@ -67,6 +67,11 @@ import org.jspecify.annotations.Nullable;
  * way in at the waterline ({@link #wayLayer}: a 2 x 2 whose sill is one over the water, into the dry core) and a flight
  * 2 wide down from it to the core's floor, every step 1 high, kerbed both sides; its strip's foot is the sea, lit.
  * 5 (round 3, R3-D, D-120 to D-124): on land the tunnel's end is a door, and past it the depths ({@link Depths}).
+ * 6 (FIX-R3-C): see {@link #VERSION}. 7 (round 4, R4-S, D-132, docs/SELF_CREATED_2_R4.md): the sign quiet, every block
+ * but the lights as 6 builds it: the lighting fault only over the chunk-aligned 16 x 16 holding the way in
+ * ({@link #wayInSquare}, the strip's chunk at the mouth: the face's lowest courses and the land in front) at
+ * {@link Fault#quietLevel}, its lights over the land's plants ({@link Fault#quiet}), the mouth left dark, none on the sea;
+ * no lit cap at sea; the apex's glowstone (a lit one's) only on the large and huge sizes ({@link #apexLit}).
  */
 public final class PyramidShape implements Shape {
 	/** The base widths of the four sizes (version 4 added the 191). */
@@ -102,7 +107,9 @@ public final class PyramidShape implements Shape {
 	 * sea the trail down the flight to a light on the core's floor ({@link #trail}, 16e and 16c there as in the pit) and the
 	 * lighting fault over the top courses ({@link #capBand}).
 	 */
-	public static final int VERSION = 6;
+	public static final int VERSION = 7;
+	/** Version 7 (R4-S, D-132): the quiet sign ({@link #wayInSquare}, {@link #apexLit}). */
+	public static final int QUIET_FROM = 7;
 	/** Version 6 at sea: the trail down the flight, the floor's light, the lit cap. */
 	public static final int SEA_TRAIL_FROM = 6;
 	/** Version 6 at sea: the lit cap holds the apex and this many courses under it. */
@@ -608,10 +615,10 @@ public final class PyramidShape implements Shape {
 
 	/**
 	 * Version 6 at sea (R3A-6): the lighting fault's band over the top {@value #CAP_COURSES} courses under the apex, the
-	 * only part of a sea pyramid standing clear over the water by night; else null.
+	 * only part of a sea pyramid standing clear over the water by night; else null (version 7 has none).
 	 */
 	public @Nullable BoundingBox capBand() {
-		if (!sea || version < SEA_TRAIL_FROM) {
+		if (!sea || version < SEA_TRAIL_FROM || version >= QUIET_FROM) {
 			return null;
 		}
 		int half = r - top + CAP_COURSES;
@@ -738,6 +745,22 @@ public final class PyramidShape implements Shape {
 
 	// --- Shape ---
 
+	/**
+	 * Its size class (docs/SELF_CREATED_2_R4.md, D-128): the 63 small, the 95 medium, the 127 large, the 191 huge; at sea at
+	 * least medium.
+	 */
+	@Override
+	public com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass() {
+		return sizeClass(size, sea);
+	}
+
+	/** {@link #sizeClass} of a size (index of {@link #BASES}) on land or at sea. */
+	public static com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass(int size, boolean sea) {
+		com.forzacode.a1016_02.world.sc2.kit.SizeClass[] bySize = com.forzacode.a1016_02.world.sc2.kit.SizeClass.values();
+		com.forzacode.a1016_02.world.sc2.kit.SizeClass land = bySize[Math.clamp(size, 0, bySize.length - 1)];
+		return sea ? com.forzacode.a1016_02.world.sc2.kit.SizeClass.max(land, com.forzacode.a1016_02.world.sc2.kit.SizeClass.MEDIUM) : land;
+	}
+
 	/** Everything it may write: the pyramid's own box, enclosing its depths' (R3-D) when it has any. */
 	@Override
 	public BoundingBox box() {
@@ -835,8 +858,8 @@ public final class PyramidShape implements Shape {
 			}
 		}
 		if (version >= 2) {
-			// The point taken off: its top a 3 x 3 level, lit on a lit one (R11-1, R11-4).
-			if (light) {
+			// The point taken off: its top a 3 x 3 level, lit on a lit one (R11-1, R11-4; version 7: large and huge only).
+			if (apexLit()) {
 				for (int dx = -1; dx <= 1; dx++) {
 					for (int dz = -1; dz <= 1; dz++) {
 						w.set(cx + dx, y0 + top, cz + dz, GLOWSTONE);
@@ -846,8 +869,11 @@ public final class PyramidShape implements Shape {
 		} else {
 			w.set(cx, y0 + r, cz, light ? GLOWSTONE : BRICKS);
 		}
-		// 6. Version 4's sign: the lighting fault over the strip and its foot, the mouth left dark.
-		if (version >= 4) {
+		// 6. Version 4's sign: the lighting fault over the strip and its foot, the mouth left dark (version 7: the quiet
+		// fault over the way in's chunk only).
+		if (version >= QUIET_FROM) {
+			quietCells(w, clip);
+		} else if (version >= 4) {
 			litCells(w, clip);
 		}
 		BoundingBox cap = capBand();
@@ -899,6 +925,75 @@ public final class PyramidShape implements Shape {
 			}
 		}
 		return out;
+	}
+
+	/**
+	 * True where the apex's 3 x 3 is glowstone: a lit one (its variant's flag), from version {@value #QUIET_FROM} only on
+	 * the large and huge sizes (D-132: at night from far only the big ones show a point of light).
+	 */
+	public boolean apexLit() {
+		return light && (version < QUIET_FROM || sizeClass().big());
+	}
+
+	/**
+	 * Version {@value #QUIET_FROM}'s one lit square (D-132): the chunk-aligned 16 x 16 holding the way in's outer mouth (a
+	 * closed one's where it would be), the strip's chunk across and the chunk along holding the mouth, from under the
+	 * lowest course to the box's top; null before.
+	 */
+	@Override
+	public @Nullable BoundingBox quietSquare() {
+		return wayInSquare();
+	}
+
+	/** {@link #quietSquare}: the chunk-aligned 16 x 16 holding the way in (version {@value #QUIET_FROM}), else null. */
+	public @Nullable BoundingBox wayInSquare() {
+		if (version < QUIET_FROM) {
+			return null;
+		}
+		BlockPos e = entrance();
+		return Fault.chunkSquare(e.getX(), e.getZ(), Math.min(y0 - 1, sea ? waterTop : y0 - 1), box.maxY());
+	}
+
+	/**
+	 * Version {@value #QUIET_FROM}'s lights ({@link Fault#quiet}) over the {@link #wayInSquare} inside the clip, looking
+	 * down from over the highest the square holds there, never on the water; then the lights within {@value #MOUTH_DARK} of
+	 * the mouth's cells taken out again, so the mouth stays black. Returns the lights left.
+	 */
+	public List<BlockPos> quietCells(Writer w, BoundingBox clip) {
+		BoundingBox square = wayInSquare();
+		List<BlockPos> out = new ArrayList<>();
+		if (square == null) {
+			return out;
+		}
+		int fromY = highestOver(w, square, clip);
+		if (fromY == Integer.MIN_VALUE) {
+			return out;
+		}
+		List<BlockPos> mouth = wayIn();
+		for (BlockPos cell : Fault.quiet(w, square, Math.min(fromY + 1, box.maxY()), false)) {
+			boolean near = false;
+			for (BlockPos m : mouth) {
+				near |= Math.max(Math.abs(m.getX() - cell.getX()), Math.max(Math.abs(m.getY() - cell.getY()), Math.abs(m.getZ() - cell.getZ()))) <= MOUTH_DARK;
+			}
+			if (near) {
+				w.set(cell, AIR);
+			} else {
+				out.add(cell);
+			}
+		}
+		return out;
+	}
+
+	/** The highest top in {@code area}'s part inside the clip: the mass where it stands, the land (and a tree on it) past it. */
+	private int highestOver(Writer w, BoundingBox area, BoundingBox clip) {
+		int fromY = Integer.MIN_VALUE;
+		for (int x = Math.max(area.minX(), clip.minX()); x <= Math.min(area.maxX(), clip.maxX()); x++) {
+			for (int z = Math.max(area.minZ(), clip.minZ()); z <= Math.min(area.maxZ(), clip.maxZ()); z++) {
+				int mass = surfaceLayer(x, z);
+				fromY = Math.max(fromY, Math.max(mass >= 0 ? y0 + mass : Integer.MIN_VALUE, Math.max(w.ground(x, z), w.surface(x, z)) + LEAVES_UP));
+			}
+		}
+		return fromY;
 	}
 
 	/**

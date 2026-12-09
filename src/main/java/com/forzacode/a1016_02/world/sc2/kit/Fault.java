@@ -27,6 +27,10 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * out (the plan's "at most 6 three blocks outside" cannot hold with 10 at the edge: R3-0's note). Its cells
  * are set through the writer (worldgen guards them, SC2-H); {@link #cells} finds them again for an answer that takes
  * them (through the {@code TraceService}, ledgered and given back as any answer's).</li>
+ * <li><b>The quiet fault</b> ({@link #quiet}; round 4, docs/SELF_CREATED_2_R4.md, D-132): what each kind's new shape
+ * version lights instead, one chunk-aligned 16 x 16 at its way in ({@link #chunkSquare}) at {@value #QUIET}, its lights
+ * two over the land (its plants, and the snow worldgen lays after, untouched), so it reads at night from 64 and not from
+ * 200.</li>
  * <li><b>The cut</b> ({@link #cut}, {@link #lip}): chunk-aligned vertical faces, flat tops on a section line
  * ({@link #sectionFloor}), a piece of the world missing or standing where it should not; a face over 3 that a player
  * can walk off gets a 1-high lip ({@code world.Edges}' rule, D-097.7).</li>
@@ -51,8 +55,41 @@ public final class Fault {
 	public static final int INSET = 1;
 	/** The highest face (blocks) one may walk off without a lip (D-097.7). */
 	public static final int MAX_FACE = 3;
+	/**
+	 * Round 4's quiet fault (docs/SELF_CREATED_2_R4.md, D-132): the level of every light of the one square at the way in,
+	 * never raised where the land steps; the lights stand two over the land ({@link #quiet}), so the land under them shows
+	 * one less (10). Chosen from the gallery (R4-S, "As built" in docs/SELF_CREATED_2_R4.md): with the land at 12 a 16's
+	 * square read plainly at 96 and as a smudge at 200; at 10 it reads at 64, dimmer at 96 and 128, a faint smudge at 200.
+	 * A kind's new shape version builds with it; a start of an older version keeps {@link #LEVEL}.
+	 */
+	public static final int QUIET = 11;
+
+	/** Dev only (the gallery's bracket of {@link #QUIET}): the level the quiet fault uses on this thread; 0 is {@link #QUIET}. */
+	private static final ThreadLocal<Integer> QUIET_AS = ThreadLocal.withInitial(() -> 0);
 
 	private Fault() {
+	}
+
+	/** The quiet fault's level on this thread: {@link #QUIET}, or the gallery's bracket while one is set. */
+	public static int quietLevel() {
+		int level = QUIET_AS.get();
+		return level > 0 ? level : QUIET;
+	}
+
+	/** Dev only: runs {@code build} with the quiet fault at {@code level} on this thread (the gallery's bracket of the level). */
+	public static <T> T quietAs(int level, java.util.function.Supplier<T> build) {
+		int before = QUIET_AS.get();
+		QUIET_AS.set(Math.clamp(level, 0, 15));
+		try {
+			return build.get();
+		} finally {
+			QUIET_AS.set(before);
+		}
+	}
+
+	/** The chunk-aligned 16 x 16 holding ({@code x}, {@code z}) from {@code minY} to {@code maxY}: the quiet fault's square. */
+	public static BoundingBox chunkSquare(int x, int z, int minY, int maxY) {
+		return square(x, z, 16, minY, maxY);
 	}
 
 	// --- alignment ---
@@ -171,6 +208,74 @@ public final class Fault {
 						if (!over.isAir() && over.getFluidState().isEmpty() && over.canBeReplaced() && !over.is(BlockTags.LEAVES)) {
 							w.set(x, up, z, Blocks.AIR.defaultBlockState());
 						}
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Round 4's quiet lighting fault (docs/SELF_CREATED_2_R4.md, D-132): {@code square}'s part inside the writer's clip lit
+	 * at {@link #quietLevel} (never raised where the land steps) on the fault's grid ({@value #GRID}, inset {@value #INSET}).
+	 * Each light stands two over its column's land (the highest block that is not air, leaves, a plant, snow on the ground
+	 * or a light, looking down from {@code fromY}) in the first air cell from there up (over a tall plant's top), so the
+	 * cell over the land stays as it was: nothing growing goes, and worldgen's freeze, which comes after a place is built,
+	 * still lays its snow there (a light in that cell would leave a bare spot by day, and at this level nothing melts it).
+	 * Where the column's top is water, the light stands in the air over the water (its top cell still freezes) if
+	 * {@code wet} allows, else there is none. It writes nothing but its lights, into air only: by day the land is as it
+	 * was. The same cells whatever the chunk order (each light reads only its own column). Returns the cells set.
+	 */
+	public static List<BlockPos> quiet(Writer w, BoundingBox square, int fromY, boolean wet) {
+		BoundingBox clip = w.clip();
+		int x0 = Math.max(square.minX(), clip.minX());
+		int x1 = Math.min(square.maxX(), clip.maxX());
+		int z0 = Math.max(square.minZ(), clip.minZ());
+		int z1 = Math.min(square.maxZ(), clip.maxZ());
+		List<BlockPos> out = new ArrayList<>();
+		if (x0 > x1 || z0 > z1) {
+			return out;
+		}
+		BlockState light = lightOf(quietLevel(), false);
+		int bottom = Math.max(w.minY(), Math.max(clip.minY(), square.minY()));
+		int ceiling = Math.min(clip.maxY(), square.maxY());
+		for (int x = firstOnGrid(square.minX(), x0); x <= Math.min(x1, square.maxX() - INSET); x += GRID) {
+			for (int z = firstOnGrid(square.minZ(), z0); z <= Math.min(z1, square.maxZ() - INSET); z += GRID) {
+				if (!w.inside(x, clip.minY(), z)) {
+					continue;
+				}
+				int at = Integer.MIN_VALUE;
+				for (int y = Math.min(fromY, ceiling); y >= bottom; y--) {
+					BlockState state = w.get(x, y, z);
+					if (state.isAir() || state.is(BlockTags.LEAVES) || isLight(state) && !state.getValue(BlockStateProperties.WATERLOGGED)) {
+						continue;
+					}
+					if (state.is(Blocks.WATER) || isLight(state)) {
+						// The water's top cell (or a waterlogged light of round 3 there): the light over it.
+						at = wet ? y + 1 : Integer.MIN_VALUE;
+						break;
+					}
+					if (state.getFluidState().isEmpty() && state.canBeReplaced()) {
+						// A plant or snow on the ground: the land is under it.
+						continue;
+					}
+					at = y + 2;
+					break;
+				}
+				if (at == Integer.MIN_VALUE) {
+					continue;
+				}
+				// Over a tall plant's top (at most two more), into air or onto a light of an earlier fill.
+				for (int up = at; up <= Math.min(at + 2, ceiling); up++) {
+					BlockState there = w.get(x, up, z);
+					if (there.isAir() || isLight(there) && !there.getValue(BlockStateProperties.WATERLOGGED)) {
+						if (w.inside(x, up, z) && w.set(x, up, z, light)) {
+							out.add(new BlockPos(x, up, z));
+						}
+						break;
+					}
+					if (!there.getFluidState().isEmpty() || !there.canBeReplaced() || there.is(BlockTags.LEAVES)) {
+						break;
 					}
 				}
 			}

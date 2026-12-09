@@ -7,16 +7,20 @@ import com.forzacode.a1016_02.core.HerobrineEvents;
 import com.forzacode.a1016_02.core.SelfCreated;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.world.WorldData;
+import com.forzacode.a1016_02.world.sc2.arrive.Arrivals;
 import com.forzacode.a1016_02.world.sc2.kit.Answers;
 import com.forzacode.a1016_02.world.sc2.kit.DemoKind;
 import com.forzacode.a1016_02.world.sc2.kit.Guard;
+import com.forzacode.a1016_02.world.sc2.kit.OldSites;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
 import com.forzacode.a1016_02.world.sc2.kit.RaysPlacement;
 import com.forzacode.a1016_02.world.sc2.kit.Recorder;
 import com.forzacode.a1016_02.world.sc2.kit.RemainsImpl;
+import com.forzacode.a1016_02.world.sc2.kit.Sc2Data;
 import com.forzacode.a1016_02.world.sc2.kit.Sc2Kind;
 import com.forzacode.a1016_02.world.sc2.kit.Sc2Piece;
 import com.forzacode.a1016_02.world.sc2.kit.Sc2Structure;
+import com.forzacode.a1016_02.world.sc2.kit.Sc34Config;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
 import com.forzacode.a1016_02.world.sc2.kit.Visits;
 import com.forzacode.a1016_02.world.sc2.s16.S16;
@@ -35,13 +39,14 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 
 /**
  * The self-created layer's second wave, world's part (docs/SELF_CREATED_2.md), called from world's init: the kit's
  * registry types ({@code world/sc2} structure, {@code world/sc2p} piece, {@code world/sc2r} placement), the remains
  * service, the snapshot, the guard against later worldgen ({@link Guard}), the recorder's drain, the visits, the
  * answers and their switch, the dev-only demo kind, and
- * each feature's own init ({@code S16} to {@code S20}, {@code S28}, round 3's {@code S32}: one line each, so no two tasks
+ * each feature's own init ({@code S16} to {@code S20}, {@code S28}, round 3's {@code S32}, round 4's arrivals: one line each, so no two tasks
  * touch one file).
  */
 public final class WorldSc2 {
@@ -61,7 +66,7 @@ public final class WorldSc2 {
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			RemainsImpl.LIVE.attach(server);
 			// The world's fixed plans before the snapshot: nothing that needs them builds before (R12-2).
-			Plans.load(WorldData.get(server).sc2());
+			loadPlans(server);
 			Snapshot.refresh(server);
 		});
 		ServerTickEvents.END_SERVER_TICK.register(WorldSc2::tick);
@@ -89,6 +94,7 @@ public final class WorldSc2 {
 		S20.init();
 		S28.init();
 		S32.init();
+		Arrivals.init();
 	}
 
 	/** The demo kinds to register: {@code k0} in a development environment, none otherwise. */
@@ -108,12 +114,27 @@ public final class WorldSc2 {
 	/** At {@code SERVER_STARTING}: the snapshot if the server can give it already, and only with the world's plans. */
 	private static void starting(MinecraftServer server) {
 		try {
-			Plans.load(WorldData.get(server).sc2());
+			loadPlans(server);
 		} catch (RuntimeException e) {
 			A1016_02.LOGGER.debug("[a1016] s2: data not ready at start, read when the server runs", e);
 			return;
 		}
 		Snapshot.refreshQuietly(server);
+	}
+
+	/**
+	 * The world's plans and decisions, then the old decisions that will never stand refused for good (ruling 7) and the
+	 * pending sites whose start chunk generated given their state (FIX-R4-III). At {@code SERVER_STARTING} the levels do
+	 * not exist yet: the chunk checks wait for {@code SERVER_STARTED}, which loads the plans again.
+	 */
+	private static void loadPlans(MinecraftServer server) {
+		Sc2Data data = WorldData.get(server).sc2();
+		Plans.load(data);
+		ServerLevel overworld = server.overworld();
+		if (overworld != null) {
+			OldSites.refuse(overworld, data);
+			OldSites.settle(overworld, Sc34Config.get());
+		}
 	}
 
 	/** What worldgen recorded and fixed, into the world's data. Server thread. */

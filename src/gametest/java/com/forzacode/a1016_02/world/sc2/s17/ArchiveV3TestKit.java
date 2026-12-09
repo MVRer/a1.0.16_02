@@ -182,6 +182,16 @@ public final class ArchiveV3TestKit {
 	}
 
 	/**
+	 * An archive of {@code version} as {@link #build} makes it (no cliff) at ({@code X} + 9600 + {@code dx}, {@code Z} + 6000),
+	 * its light settled: round 4's sign test (SelfCreated4SignsTests).
+	 */
+	public static Live.Result buildForSigns(ServerLevel level, int dx, int version) {
+		Live.Result built = build(level, X + 9600 + dx, Z + 6000, false, version, false);
+		Live.settleLight(level, built.box());
+		return built;
+	}
+
+	/**
 	 * The land before a well built with a cliff ({@link #build}), for the fair edge rule ({@code world.Edges}): where a walk
 	 * starts (the columns before the crack), the area it may walk, the columns that are the place's own (the apron and its
 	 * edge in version 3, the talus's reach in version 4), and what the place put there (kerbs, scree), as text.

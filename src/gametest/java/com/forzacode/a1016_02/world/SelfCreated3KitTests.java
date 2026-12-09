@@ -203,9 +203,11 @@ public class SelfCreated3KitTests {
 
 	/**
 	 * One siting per candidate whatever the threads; kept over a change of what siting would say; drained, saved and
-	 * loaded (a refusal 8 bytes, a made record whole); worldgen's start is the decision.
+	 * loaded (a refusal 8 bytes, a made record whole); worldgen's start is the decision. In a test environment of its own
+	 * (FIX-R4-III): it installs a live snapshot and loads the world's plans again, which wipes every site's state and the
+	 * hand-over queue in memory for any test beside it.
 	 */
-	@GameTest(maxTicks = 400)
+	@GameTest(environment = "a1016_02:world/sc3_decided", maxTicks = 400)
 	public void decidedSitesEachCandidateOnceKeepsItAndWorldgenBuildsIt(GameTestHelper helper) throws InterruptedException {
 		ServerLevel level = helper.getLevel();
 		MinecraftServer server = level.getServer();

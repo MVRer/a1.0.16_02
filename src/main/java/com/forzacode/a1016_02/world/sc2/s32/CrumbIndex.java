@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.forzacode.a1016_02.world.gen.Terrain;
 import com.forzacode.a1016_02.world.sc2.kit.Decided;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
+import com.forzacode.a1016_02.world.sc2.kit.Sites;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
 import com.forzacode.a1016_02.world.sc2.kit.Terrains;
 import com.forzacode.a1016_02.world.sc2.s19.LineFeature;
@@ -36,7 +37,11 @@ import org.jspecify.annotations.Nullable;
  * The lines of a live world, found from worldgen's decisions ({@link Decided}) and 19's segments, by square
  * ({@value #REGION} blocks: the per-region index): each square's lines are found once a run (the places round it decided
  * then, if nobody had asked), each place's lines once. A line fixed in the world ({@link Plans#line}) is the one used,
- * whatever the config or the spawn say now (R12-2). Any thread; cleared at the server's stop.
+ * whatever the config or the spawn say now (R12-2). A place's line is laid out whether or not the place stands yet (every
+ * made decision round the square, {@link Decided#aroundAll}: R4's pending and deferred sites too), and handed to worldgen
+ * only while the place {@link #exists}, asked of the kit at each read (the site's state now), so a place built later in
+ * the run (worldgen in time, or an arrival) is seen at once: the cache keeps lines, never whether a place stands. Any
+ * thread; cleared at the server's stop.
  */
 public final class CrumbIndex {
 	/** The index's squares (blocks). */
@@ -47,7 +52,11 @@ public final class CrumbIndex {
 	private record Key(long world, long region) {
 	}
 
-	private static final Map<Key, CompletableFuture<List<Line>>> REGIONS = new ConcurrentHashMap<>();
+	/** A line found for a square, with the place it leads to (null: 19's, which stands as soon as its line is fixed). */
+	private record Placed(Line line, Decided.@Nullable Decision place) {
+	}
+
+	private static final Map<Key, CompletableFuture<List<Placed>>> REGIONS = new ConcurrentHashMap<>();
 	private static final Map<String, List<Line>> PLACES = new ConcurrentHashMap<>();
 
 	private CrumbIndex() {
@@ -57,28 +66,39 @@ public final class CrumbIndex {
 	public static List<Line> near(ServerLevel level, ChunkPos chunk, Snapshot snapshot, Sc32Config c) {
 		int rx = Math.floorDiv(chunk.getMinBlockX(), REGION);
 		int rz = Math.floorDiv(chunk.getMinBlockZ(), REGION);
-		List<Line> lines = region(level, rx, rz, snapshot, c);
+		List<Placed> lines = region(level, rx, rz, snapshot, c);
 		if (lines.isEmpty()) {
-			return lines;
+			return List.of();
 		}
 		List<Line> out = new ArrayList<>(2);
-		for (Line line : lines) {
-			if (line.reaches(chunk, CrumbLines.FAR_ACROSS + 6)) {
-				out.add(line);
+		for (Placed f : lines) {
+			if (f.line().reaches(chunk, CrumbLines.FAR_ACROSS + 6) && (f.place() == null || exists(f.place()))) {
+				out.add(f.line());
 			}
 		}
 		return out;
 	}
 
-	private static List<Line> region(ServerLevel level, int rx, int rz, Snapshot snapshot, Sc32Config c) {
+	/**
+	 * True if this decided place stands (or is being built) in the world, so its line may be built (D-131: a crumb line
+	 * exists only for a place that exists): the kit's {@link Decided#exists} by its kind and candidate chunk, the site's
+	 * state now (built by worldgen or an arrival, or kept before round 4 and not refused), never the state of the
+	 * {@code Decision} record the index found it by. A line still stops at every made decision's box, built or not
+	 * ({@link #ofPlace}: one may arrive there). Any thread.
+	 */
+	public static boolean exists(Decided.Decision d) {
+		return d.made() && Decided.exists(d.kind(), d.chunk());
+	}
+
+	private static List<Placed> region(ServerLevel level, int rx, int rz, Snapshot snapshot, Sc32Config c) {
 		Key key = new Key(snapshot.seed() * 31 + snapshot.salt(), ChunkPos.pack(rx, rz));
-		CompletableFuture<List<Line>> mine = new CompletableFuture<>();
-		CompletableFuture<List<Line>> before = REGIONS.putIfAbsent(key, mine);
+		CompletableFuture<List<Placed>> mine = new CompletableFuture<>();
+		CompletableFuture<List<Placed>> before = REGIONS.putIfAbsent(key, mine);
 		if (before != null) {
 			return before.join();
 		}
 		try {
-			List<Line> found = find(level, rx, rz, snapshot, c);
+			List<Placed> found = find(level, rx, rz, snapshot, c);
 			mine.complete(found);
 			return found;
 		} catch (RuntimeException | Error e) {
@@ -88,30 +108,36 @@ public final class CrumbIndex {
 		}
 	}
 
-	private static List<Line> find(ServerLevel level, int rx, int rz, Snapshot snapshot, Sc32Config c) {
+	private static List<Placed> find(ServerLevel level, int rx, int rz, Snapshot snapshot, Sc32Config c) {
 		int x0 = rx * REGION;
 		int z0 = rz * REGION;
 		int mid = REGION / 2;
-		int reach = mid + c.lineMax + OBSTACLES + 16;
-		List<Line> out = new ArrayList<>();
+		// Round 3's lines fixed in this world reach up to 640 from their place: their places are asked for too.
+		int reach = mid + Math.max(c.lineMax, R3_LINE_MAX) + OBSTACLES + 16;
+		List<Placed> out = new ArrayList<>();
 		Terrain terrain = Terrains.noise(level);
-		for (Decided.Decision d : Decided.around(level, x0 + mid, z0 + mid, reach)) {
-			if (!d.made() || d.box() == null || d.start() == null || !CrumbShapes.KINDS.contains(d.kind())) {
+		// Every made place, standing or not: whether it stands is asked at each read (near), so the square's cache never hides one.
+		for (Decided.Decision d : Decided.aroundAll(level, x0 + mid, z0 + mid, reach)) {
+			if (!d.made() || d.box() == null || d.start() == null || !CrumbShapes.KINDS.contains(d.kind()) || Decided.state(d) == Sites.State.REFUSED) {
+				// Refused for good is final: it never stands, so its line is never planned.
 				continue;
 			}
 			for (Line line : ofPlace(level, d, snapshot, c, terrain)) {
 				if (reachesRegion(line, x0, z0)) {
-					out.add(line);
+					out.add(new Placed(line, d));
 				}
 			}
 		}
 		for (Line line : ofWall(level, snapshot, c, terrain)) {
 			if (reachesRegion(line, x0, z0)) {
-				out.add(line);
+				out.add(new Placed(line, null));
 			}
 		}
 		return List.copyOf(out);
 	}
+
+	/** How long round 3's lines could be (its {@code c}): its fixed lines are still found. */
+	static final int R3_LINE_MAX = 640;
 
 	private static boolean reachesRegion(Line line, int x0, int z0) {
 		for (int cx = x0 >> 4; cx < (x0 + REGION) >> 4; cx += 4) {
@@ -130,7 +156,10 @@ public final class CrumbIndex {
 		return d.kind() + "@" + d.chunk().x() + "," + d.chunk().z();
 	}
 
-	/** A decided place's lines (each fixed one as it was fixed). */
+	/**
+	 * A decided place's lines (each fixed one as it was fixed). A place with a line of round 3's fixed in this world keeps
+	 * those it has and gets no new one (its A, B and C never mix with round 4's line, D-117, D-133).
+	 */
 	public static List<Line> ofPlace(ServerLevel level, Decided.Decision d, Snapshot snapshot, Sc32Config c, Terrain terrain) {
 		String id = placeId(d);
 		String cacheKey = CrumbLines.prefix(snapshot.seed(), snapshot.salt()) + id;
@@ -138,15 +167,16 @@ public final class CrumbIndex {
 		if (known != null) {
 			return known;
 		}
-		// Every line of it fixed already (a world opened again): nothing to plan.
+		// Every line of it fixed already (a world opened again), or one of round 3's: nothing to plan.
 		List<Line> allFixed = withFixed(List.of(), snapshot, id, 3);
-		if (allFixed.size() == 3) {
+		if (allFixed.size() == 3 || allFixed.stream().anyMatch(l -> !l.sparse())) {
 			PLACES.put(cacheKey, allFixed);
 			return allFixed;
 		}
 		From from = new From(d.kind(), id, d.sign().getX(), d.sign().getZ(), d.box(), d.start().seed(), null);
 		List<Box> others = new ArrayList<>();
-		for (Decided.Decision o : Decided.around(level, from.x(), from.z(), c.lineMax + OBSTACLES)) {
+		// Every made decision's box, pending and deferred ones too (one may stand there later).
+		for (Decided.Decision o : Decided.aroundAll(level, from.x(), from.z(), c.lineMax + OBSTACLES)) {
 			if (o.made() && o.box() != null && !(o.kind().equals(d.kind()) && o.chunk().equals(d.chunk()))) {
 				others.add(Box.of(o.box()));
 			}
@@ -162,7 +192,10 @@ public final class CrumbIndex {
 		return lines;
 	}
 
-	/** 19's lines: from each segment's cut, one on each side of the wall. */
+	/**
+	 * 19's lines: from each segment's cut, one on each side of the wall, as round 3 fixed them in this world. Round 4's
+	 * layout gives 19 none (D-131), so only a line already fixed is finished; none is planned.
+	 */
 	public static List<Line> ofWall(ServerLevel level, Snapshot snapshot, Sc32Config c, Terrain terrain) {
 		String cacheKey = CrumbLines.prefix(snapshot.seed(), snapshot.salt()) + "s19";
 		List<Line> known = PLACES.get(cacheKey);
@@ -174,17 +207,7 @@ public final class CrumbIndex {
 			if (s.gapWidth() <= 0) {
 				continue;
 			}
-			From from = wallFrom(s);
-			List<Box> others = new ArrayList<>();
-			for (Decided.Decision o : Decided.around(level, from.x(), from.z(), CrumbLines.WALL_LINE + OBSTACLES)) {
-				if (o.made() && o.box() != null) {
-					others.add(Box.of(o.box()));
-				}
-			}
-			others.addAll(villages(terrain, level.getChunkSource().getGeneratorState(), from.x(), from.z(), CrumbLines.WALL_LINE + VILLAGE_REACH));
-			List<Line> planned = CrumbLines.plan(from, others, snapshot.spawn().getX(), snapshot.spawn().getZ(), c, snapshot.seed(), snapshot.salt(),
-					CrumbFooting.model(terrain));
-			out.addAll(withFixed(planned, snapshot, from.id(), 2));
+			out.addAll(withFixed(List.of(), snapshot, wallFrom(s).id(), 2));
 		}
 		List<Line> lines = List.copyOf(out);
 		PLACES.put(cacheKey, lines);

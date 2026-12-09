@@ -29,13 +29,40 @@ public final class LineMarker {
 	/** Called once from {@link S19#init}: the placement type and the line's marks. */
 	public static void init() {
 		Registry.register(BuiltInRegistries.STRUCTURE_PLACEMENT, A1016_02.id("world/sc2a"), AxesPlacement.CODEC);
-		AxesPlacement.register(S19.ID, LineMarker::chunks);
+		AxesPlacement.register(S19.ID, new AxesPlacement.Marks() {
+			@Override
+			public List<ChunkPos> chunks(@Nullable Snapshot snapshot, int minY, int maxY) {
+				return LineMarker.chunks(snapshot, minY, maxY);
+			}
+
+			@Override
+			public boolean shows(Snapshot snapshot, ChunkPos chunk, boolean generating, int minY, int maxY) {
+				return LineMarker.shows(snapshot, chunk, generating, minY, maxY);
+			}
+		});
 	}
 
-	/** Each planned segment's middle chunk for this snapshot (none while the line builds nothing). Any thread. */
+	/**
+	 * True if the segment whose middle is {@code chunk} stands (round 4, {@link LineFeature#standing}): decided now if its
+	 * marker's chunk is being made ({@code generating}) and nothing decided it before. Any thread.
+	 */
+	public static boolean shows(Snapshot snapshot, ChunkPos chunk, boolean generating, int minY, int maxY) {
+		for (LinePlan.Segment s : LineFeature.planned(snapshot, minY, maxY)) {
+			int t = (s.t0() + s.t1()) / 2;
+			if (ChunkPos.containing(new BlockPos(s.x(t), 0, s.z(t))).equals(chunk)) {
+				return LineFeature.standing(snapshot, s, generating);
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Each planned segment's middle chunk for this snapshot (none while the line builds nothing), standing or not: its
+	 * marker makes a start only where {@link #shows} (round 4). Any thread.
+	 */
 	public static List<ChunkPos> chunks(@Nullable Snapshot snapshot, int minY, int maxY) {
 		List<ChunkPos> out = new ArrayList<>();
-		for (LinePlan.Segment s : LineFeature.segments(snapshot, minY, maxY)) {
+		for (LinePlan.Segment s : LineFeature.planned(snapshot, minY, maxY)) {
 			int t = (s.t0() + s.t1()) / 2;
 			out.add(ChunkPos.containing(new BlockPos(s.x(t), 0, s.z(t))));
 		}

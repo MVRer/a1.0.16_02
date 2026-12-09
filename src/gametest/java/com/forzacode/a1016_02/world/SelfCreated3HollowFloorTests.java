@@ -258,7 +258,8 @@ public class SelfCreated3HollowFloorTests {
 	@GameTest(environment = HEIGHTS, maxTicks = 600)
 	public void theBiteIsTwoChunksWideLitOnItsFloorAndUpItsFacesAndFair(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		Built18 built = build18(level, 277_008, -277_008, Direction.EAST, 0x18C0L);
+		// Version 4's bite lights (version 5 has none: SelfCreated4SignsTests).
+		Built18 built = build18(level, 277_008, -277_008, Direction.EAST, 0x18C0L, 4);
 		HollowShape shape = built.shape();
 		HollowShape.Summit s = shape.summit();
 		helper.assertTrue(shape.valid() && shape.version() == 4 && s != null && s.hasPiece(), "no summit with its piece: " + s);
@@ -317,7 +318,8 @@ public class SelfCreated3HollowFloorTests {
 	@GameTest(environment = HEIGHTS, maxTicks = 600)
 	public void theFootIsGreyAndItsLightsClimbTheSlopeBesideTheMouth(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
-		Built18 built = build18(level, 281_008, -281_008, Direction.SOUTH, 0x18C1L);
+		// Version 4's foot lights over its two chunks by two (version 5 lights the mouth's chunk only: SelfCreated4SignsTests).
+		Built18 built = build18(level, 281_008, -281_008, Direction.SOUTH, 0x18C1L, 4);
 		HollowShape shape = built.shape();
 		BoundingBox foot = shape.foot();
 		helper.assertTrue(shape.version() == 4 && foot != null, "the foot: " + foot);
@@ -485,6 +487,7 @@ public class SelfCreated3HollowFloorTests {
 		return base;
 	}
 
+	/** Round 3's lit floor (version 3: the whole square lit; version 4's one square is SelfCreated4SignsTests'). */
 	private static Live.Result floor20(ServerLevel level, int cx, int cz, int side, long seed) {
 		com.forzacode.a1016_02.world.sc2.s20.FloorSiting.Fit fit = com.forzacode.a1016_02.world.sc2.s20.FloorSiting.fit(Live.terrain(level), cx, cz, side,
 				com.forzacode.a1016_02.world.sc2.s20.FloorShape.gridOf(3, side));
@@ -492,7 +495,7 @@ public class SelfCreated3HollowFloorTests {
 			throw new IllegalStateException("the land does not fit a " + side);
 		}
 		Live.Result built = Live.place(level, com.forzacode.a1016_02.world.sc2.s20.S20.KIND,
-				new Start(new BlockPos(cx, fit.floor(), cz), Direction.WEST, com.forzacode.a1016_02.world.sc2.s20.FloorShape.variant(side), seed));
+				new Start(new BlockPos(cx, fit.floor(), cz), Direction.WEST, com.forzacode.a1016_02.world.sc2.s20.FloorShape.variant(side), seed).withVersion(3));
 		Live.settleLight(level, built.box());
 		return built;
 	}

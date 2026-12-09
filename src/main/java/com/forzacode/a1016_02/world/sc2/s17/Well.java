@@ -1064,6 +1064,18 @@ final class Well {
 		return at(SIDE / 2, (floorY(kGround) + top) / 2, SIDE - 1);
 	}
 
+	/** Version 5: its face lights stand at most this far over the land in front (two rows: 2 and 5 over it). */
+	static final int QUIET_UP = 6;
+
+	/**
+	 * Version 5's one lit square (R4-S, D-132): the chunk-aligned 16 x 16 in front of the way in, the one holding the cell
+	 * one out from the sign point's column (the crack's column {@code i} {@value #WAY_I0} + 1); every height.
+	 */
+	BoundingBox wayInSquare() {
+		BlockPos front = at(SIDE / 2, 0, SIDE);
+		return Fault.chunkSquare(front.getX(), front.getZ(), -2048, 2048);
+	}
+
 	/** Where one stands on the ground gallery's sill, looking in (the well's way in from the land). */
 	BlockPos sill() {
 		return at(SIDE / 2, floorY(kGround) + 1, SIDE - 2);

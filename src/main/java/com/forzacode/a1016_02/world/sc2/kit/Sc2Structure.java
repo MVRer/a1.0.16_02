@@ -12,12 +12,23 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.placement.AbstractSpreadingStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import org.jspecify.annotations.Nullable;
 
@@ -39,10 +50,19 @@ import org.jspecify.annotations.Nullable;
  * {@code exclusion_zone} holds one other set only). {@code "marker": true} makes a marker of a feature instead (its
  * placement {@link AxesPlacement}: one empty piece at the ground of each marked chunk, nothing recorded) so
  * {@code /locate} finds the feature.
+ * <p>
+ * Round 4 (docs/SELF_CREATED_2_R4.md, "A site's states"): the kit refuses a shape whose size class may not stand at its
+ * box's distance from the spawn and the origin ({@link #site}); a made decision carries its class and arrival hour. A
+ * start is made only for a site that is built: {@link #generate} (worldgen making the chunk's starts) decides a pending
+ * site's state then, and only then ({@link Decided#atGeneration}); any other ask ({@code /locate}'s structure check, a crumb,
+ * a test) sees a start only where the site is {@link Decided#visible}.
  */
 public final class Sc2Structure extends Structure {
 	/** A start's box stays within this many chunks of its start chunk (vanilla places pieces only within 8). */
 	public static final int MAX_REACH = 8;
+
+	/** The chunk whose starts this thread is making now ({@link #generate}), or null: any other ask is not generation. */
+	private static final ThreadLocal<@Nullable ChunkPos> GENERATING = new ThreadLocal<>();
 
 	/** Another set whose placement chunks a start keeps {@code chunkCount} chunks away from (vanilla's exclusion zone's form). */
 	public record Avoid(Holder<StructureSet> otherSet, int chunkCount) {
@@ -94,6 +114,34 @@ public final class Sc2Structure extends Structure {
 		return TYPE;
 	}
 
+	/**
+	 * Vanilla's start for a chunk being made ({@code ChunkGenerator.createStructures}; also {@code /place structure} and the
+	 * tests' {@code Live.generate}): marks this thread as generating that chunk for {@link #findGenerationPoint}, where a
+	 * pending site's state is decided (round 4: the one moment it is, never when something only asks).
+	 */
+	@Override
+	public StructureStart generate(Holder<Structure> selected, ResourceKey<Level> dimension, RegistryAccess registryAccess, ChunkGenerator chunkGenerator,
+			BiomeSource biomeSource, Climate.Sampler sampler, RandomState randomState, StructureTemplateManager templates, long seed, ChunkPos pos,
+			int references, LevelHeightAccessor heightAccessor, java.util.function.Predicate<Holder<Biome>> validBiome) {
+		ChunkPos before = GENERATING.get();
+		GENERATING.set(pos);
+		try {
+			return super.generate(selected, dimension, registryAccess, chunkGenerator, biomeSource, sampler, randomState, templates, seed, pos, references,
+					heightAccessor, validBiome);
+		} finally {
+			if (before == null) {
+				GENERATING.remove();
+			} else {
+				GENERATING.set(before);
+			}
+		}
+	}
+
+	/** True if this thread is making {@code chunk}'s starts now ({@link #generate}). */
+	static boolean generating(ChunkPos chunk) {
+		return chunk.equals(GENERATING.get());
+	}
+
 	@Override
 	protected Optional<GenerationStub> findGenerationPoint(GenerationContext context) {
 		if (marker) {
@@ -104,6 +152,12 @@ public final class Sc2Structure extends Structure {
 			return Optional.empty();
 		}
 		Decided.Decision d = decided.get();
+		boolean start = generating(context.chunkPos())
+				? Decided.atGeneration(d, Snapshot.current(), Decided.keeps(context.chunkGenerator(), context.seed())) == Sites.State.BUILT
+				: Decided.visible(d);
+		if (!start) {
+			return Optional.empty();
+		}
 		Sc2Piece piece = new Sc2Piece(kind, d.start(), d.box());
 		return Optional.of(new GenerationStub(d.probe(), builder -> builder.addPiece(piece)));
 	}
@@ -176,7 +230,7 @@ public final class Sc2Structure extends Structure {
 		Start start = sited.start();
 		BlockPos origin = start.origin();
 		int probeY = terrain.ground(origin.getX(), origin.getZ());
-		Decided.Decision made = Decided.Decision.made(kind, chunk, start, sited.shape(), probeY);
+		Decided.Decision made = made(kind, chunk, start, sited.shape(), probeY, snapshot);
 		// Vanilla checks the biome at the stub after this; checked here too, so what is kept is what generates.
 		if (!context.isValidBiome(new GenerationStub(made.probe(), builder -> {
 		}))) {
@@ -185,11 +239,26 @@ public final class Sc2Structure extends Structure {
 		return made;
 	}
 
+	/**
+	 * A made decision as the kit keeps it: with round 4's rules on ({@link Snapshot#ruled}), its shape's class and its
+	 * arrival hour ({@link Sites#hour}, by its box's distance from the spawn), fixed now; else without (round 3's).
+	 */
+	public static Decided.Decision made(String kind, ChunkPos chunk, Start start, Shape shape, int probeY, Snapshot snapshot) {
+		SizeClass size = snapshot.ruled() ? shape.sizeClass() : null;
+		if (size == null) {
+			return Decided.Decision.made(kind, chunk, start, shape, probeY);
+		}
+		BlockPos spawn = snapshot.spawn();
+		double arrival = Sites.hour(snapshot.sites(), size, start.seed(), Sites.distance(shape.box(), spawn.getX(), spawn.getZ()));
+		return Decided.Decision.made(kind, chunk, start, shape, probeY, size, arrival);
+	}
+
 	/** A marker's start: one empty piece at the ground of a marked chunk's middle ({@link AxesPlacement}). */
 	private Optional<GenerationStub> markerPoint(GenerationContext context) {
 		ChunkPos chunk = context.chunkPos();
 		Snapshot snapshot = Snapshot.current();
-		if (snapshot == null || !Snapshot.inOverworld(context.chunkGenerator()) || !AxesPlacement.marked(kind, snapshot).contains(chunk)) {
+		if (snapshot == null || !Snapshot.inOverworld(context.chunkGenerator()) || !AxesPlacement.marked(kind, snapshot).contains(chunk)
+				|| !AxesPlacement.shows(kind, snapshot, chunk, generating(chunk))) {
 			return Optional.empty();
 		}
 		Terrain terrain = Terrains.noise(context.chunkGenerator(), context.randomState(), context.heightAccessor());
@@ -205,6 +274,9 @@ public final class Sc2Structure extends Structure {
 	 * siting handed over through {@link Siting#handOver}, else made now), then the kit's own rules on the shape's final
 	 * box, which no kind can forget: within {@link #MAX_REACH} chunks of the candidate, and within the level's height
 	 * ({@link Heights}: refused, never clipped; the query's {@code minY} and {@code maxY} are the level's own). Any thread.
+	 *
+	 * Round 4: with the rules on ({@link Snapshot#ruled}), a shape of a class that may not stand at its box's distance from
+	 * the spawn and the origin is refused ({@link Sites#largest}; a kind's siting picks the largest size that may first).
 	 *
 	 * @param start  the start, or null if none is made
 	 * @param shape  its shape (also when the kit refused it: tests read why), or null if siting found nothing
@@ -239,7 +311,21 @@ public final class Sc2Structure extends Structure {
 		if (height != null) {
 			return new Sited(null, shape, height);
 		}
+		String size = classRefusal(shape, query.snapshot());
+		if (size != null) {
+			return new Sited(null, shape, size);
+		}
 		return new Sited(start, shape, "made");
+	}
+
+	/** Why round 4's class rule refuses this shape under this snapshot, or null (no rules, no class, or far enough). */
+	public static @Nullable String classRefusal(Shape shape, Snapshot snapshot) {
+		SizeClass size = snapshot.ruled() ? shape.sizeClass() : null;
+		if (size == null) {
+			return null;
+		}
+		double distance = Sites.distance(shape.box(), snapshot.spawn());
+		return size.within(Sites.largest(snapshot.sites(), distance)) ? null : "class: " + size.name().toLowerCase(java.util.Locale.ROOT) + " at " + Math.round(distance);
 	}
 
 	/** True if the box stays within {@link #MAX_REACH} chunks of the start chunk. */

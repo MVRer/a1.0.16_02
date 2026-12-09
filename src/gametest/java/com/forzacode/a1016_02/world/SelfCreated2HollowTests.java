@@ -396,7 +396,8 @@ public class SelfCreated2HollowTests {
 			helper.assertFalse(structure.value().biomes().contains(biomes.getOrThrow(key)), "in " + key.identifier());
 		}
 		StructureSet set = level.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET).getOrThrow(SET_KEY).value();
-		helper.assertTrue(set.placement() instanceof RandomSpreadStructurePlacement spread && spread.spacing() == 14 && spread.separation() == 5,
+		// Round 4 (D-127, SelfCreated4FindTests): 32 / 14 (round 3: 14 / 5).
+		helper.assertTrue(set.placement() instanceof RandomSpreadStructurePlacement spread && spread.spacing() == 32 && spread.separation() == 14,
 				"the set's spread: " + set.placement());
 		helper.succeed();
 	}

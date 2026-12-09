@@ -81,7 +81,8 @@ public final class DirectorSim {
 	 * His places (docs/SELF_CREATED_2_R3.md, D-119; R3-P), none of them a card: {@code VISIT} a visit inside one of them
 	 * while they are awake; {@code ANSWER} one of their answers (its tension in {@code value}); {@code MOMENT} one of the
 	 * second wave's moments that is no card ({@code "32b"}, {@code "32c"}, {@code "33"}: a visit's answers below a
-	 * pyramid's pit), which starts the player's wave gap as the wave's cards do.
+	 * pyramid's pit), which starts the player's wave gap as the wave's cards do. A place that arrives (R4-1) is none: it is
+	 * built out of everyone's view, so nobody goes through it then (FIX-R4-P); meeting or entering it later is.
 	 */
 	public enum Kind { STAGE, SESSION_START, SESSION_END, DRAW, GIVE_UP, REFILL, FIRE, FELT, QUIET, TELLING, MOOD, VISIT, ANSWER, MOMENT }
 
@@ -237,6 +238,14 @@ public final class DirectorSim {
 		public double remainsFactor = 1;
 		/** The factor of every other director tick. */
 		public double awayFactor = 1;
+		/**
+		 * R4-P: how present his places are by the world's played hours (the table's world clock), or null: always as the
+		 * numbers above say (as before round 4). With it, {@link #visitsPerHour}, {@link #remainsShare} and the crumbs'
+		 * moments are its {@code places} share of themselves, and the chance of a card that needs a place its {@code card}
+		 * share (the places that arrive are in those shares; an arrival itself is nothing a player goes through).
+		 * {@link #from} sets round 4's ({@link SimFits#ROUND_4}).
+		 */
+		public SimFits.@Nullable Presence presence;
 
 		/**
 		 * The dread share of this section ({@code simDreadShare} at {@code simDreadFactor}, {@code simTrustedShare} at
@@ -284,6 +293,7 @@ public final class DirectorSim {
 			p.depthsAnswers = SimFits.DEPTHS_ANSWERS;
 			p.crumbsPerHour = SimFits.CRUMBS_PER_HOUR;
 			p.crumbsSharedPerHour = SimFits.CRUMBS_SHARED_PER_HOUR;
+			p.presence = SimFits.ROUND_4;
 			p.worldCap = card -> SimFits.CAPS.getOrDefault(card.id(), -1);
 			p.noSpotChance = config.simNoSpotChance;
 			p.sessionMin = Math.max(rules.tickInterval, Math.round(config.simSessionMinMinutes * 60 / 3600.0 * rules.hourTicks));
@@ -1049,6 +1059,16 @@ public final class DirectorSim {
 			this.weatherClock = dayTicks;
 		}
 
+		/** The world's played hours now: the world clock (it moves only while someone takes part), as {@code Sites.hours} reads it live. */
+		double worldHours() {
+			return worldTicks / (double) rules.hourTicks;
+		}
+
+		/** The share of his places' presence once every site stands that they have now (1 without {@link Params#presence}). */
+		double present() {
+			return params.presence == null ? 1 : params.presence.places(worldHours());
+		}
+
 		/**
 		 * The spell on right now, or empty: one that counts as fog ({@link FogSpell#counts} with the run's gate share),
 		 * as the live director reads it, so a spell easing in or out below that share of its level is a clear sky here.
@@ -1163,10 +1183,14 @@ public final class DirectorSim {
 						seat.place = rollPlace();
 					}
 				}
-				double visitChance = params.visitsPerHour <= 0 ? 0 : 1 - Math.exp(-params.visitsPerHour * interval / rules.hourTicks);
-				double crumbChance = params.crumbsPerHour <= 0 ? 0 : 1 - Math.exp(-params.crumbsPerHour * interval / rules.hourTicks);
-				double sharedChance = params.crumbsSharedPerHour <= 0 || online.size() < 2 ? 0
-						: 1 - Math.exp(-params.crumbsSharedPerHour * interval / rules.hourTicks);
+				// R4-P: what needs one of his places comes as present as they are at the world's played hours now.
+				double present = present();
+				double visits = params.visitsPerHour * present;
+				double crumbs = params.crumbsPerHour * present;
+				double shared = params.crumbsSharedPerHour * present;
+				double visitChance = visits <= 0 ? 0 : 1 - Math.exp(-visits * interval / rules.hourTicks);
+				double crumbChance = crumbs <= 0 ? 0 : 1 - Math.exp(-crumbs * interval / rules.hourTicks);
+				double sharedChance = shared <= 0 || online.size() < 2 ? 0 : 1 - Math.exp(-shared * interval / rules.hourTicks);
 				Set<SeatRun> visited = new HashSet<>();
 				for (SeatRun seat : deciding) {
 					// A visit inside one of his places (awake: from Traces on): it calls the own-clock cards for a day, and its
@@ -1234,7 +1258,7 @@ public final class DirectorSim {
 			if (roll < params.dreadShare + params.trustedShare) {
 				return params.trustedFactor;
 			}
-			return roll < params.dreadShare + params.trustedShare + params.remainsShare ? params.remainsFactor : params.awayFactor;
+			return roll < params.dreadShare + params.trustedShare + params.remainsShare * present() ? params.remainsFactor : params.awayFactor;
 		}
 
 		/** The world's stage moved: one world event, and one in every online player's record on their own clock. */
@@ -1530,6 +1554,10 @@ public final class DirectorSim {
 				return darkFits(card);
 			}
 			double chance = table.params.fitChanceOf != null ? table.params.fitChanceOf.applyAsDouble(card) : table.params.fitChance;
+			if (p.presence != null) {
+				// R4-P: a moment that needs one of his places is there as often as they are at the world's hours now.
+				chance *= p.presence.card(card.id(), table.worldHours());
+			}
 			boolean fits = table.random.nextDouble() < chance;
 			// After the dice (so a run without these rules draws exactly as before): a moment that needs its player
 			// alone never comes beside a sharer, and one that needs another player never comes with nobody else online.

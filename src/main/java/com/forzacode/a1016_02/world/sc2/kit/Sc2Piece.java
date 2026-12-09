@@ -68,6 +68,16 @@ public final class Sc2Piece extends StructurePiece {
 		this.marker = true;
 	}
 
+	/**
+	 * An arrival's piece (R4-1): a new start's piece whose place is never offered to the {@link Recorder} by its fill; the
+	 * arrival makes the place known itself once every chunk is written and its light settled ("Spike (R4-X)", point 4).
+	 */
+	public static Sc2Piece held(String kind, Start start, Shape shape) {
+		Sc2Piece piece = new Sc2Piece(kind, start, shape);
+		piece.offered.set(true);
+		return piece;
+	}
+
 	/** A marker's piece: one block of box at {@code at}, nothing placed, nothing recorded. */
 	public static Sc2Piece marker(String kind, BlockPos at) {
 		return new Sc2Piece(kind, at);

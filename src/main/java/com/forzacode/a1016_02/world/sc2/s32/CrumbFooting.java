@@ -130,7 +130,9 @@ public final class CrumbFooting {
 		double ux = line.ux();
 		double uz = line.uz();
 		String kind = line.kind();
-		boolean rises = line.version() >= RISES_FROM;
+		// Version 3 (R4-C): the first that holds within SHIFT along, never in water, no canopy cut to make room for.
+		boolean sparse = line.sparse();
+		boolean rises = line.version() >= RISES_FROM && !sparse;
 		Found best = null;
 		for (int shift : rises && spot.tier() == Tier.FAR ? FAR_SHIFTS : SHIFTS) {
 			int x = (int) Math.floor(spot.x() + 0.5 + ux * shift);
@@ -138,13 +140,13 @@ public final class CrumbFooting {
 			int y = g.ground(x, z);
 			int s = g.surface(x, z);
 			boolean wet = s - y > 1;
-			if (wet && (!CrumbShapes.allowsWater(kind, spot.tier()) || s - y > MAX_WATER)) {
+			if (wet && (sparse || !CrumbShapes.allowsWater(kind, spot.tier()) || s - y > MAX_WATER)) {
 				continue;
 			}
 			int core = CrumbShapes.core(kind, spot.tier(), wet);
 			if (chunk != null) {
-				// At least one in from its chunk's edge: a canopy's 3 x 3 over it is cut in its own chunk.
-				int[] fit = fit(x, z, Math.max(1, core), spot.tier(), ux, uz, chunk);
+				// At least one in from its chunk's edge: a canopy's 3 x 3 over it is cut in its own chunk (version 3 cuts none).
+				int[] fit = fit(x, z, sparse ? core : Math.max(1, core), spot.tier(), ux, uz, chunk);
 				if (fit == null) {
 					continue;
 				}

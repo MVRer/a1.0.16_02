@@ -12,15 +12,18 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class Sc20Config implements ModConfig.Versioned, Sc2Kind.Gates {
 	public static final String SECTION = "sc20";
-	public static final int CURRENT = 4;
+	public static final int CURRENT = 5;
 
 	public int version = 0;
 	/** The lowest stage whose new land may hold one (0: from the world's creation, D-108). */
 	@SerializedName("a")
 	public int fromStage = 0;
-	/** No start nearer than this to (0, 0) or to the world spawn (blocks; 900 in version 1, R10-3). */
+	/**
+	 * No start nearer than this to (0, 0) or to the world spawn (blocks; 900 in version 1, R10-3; version 5: the small
+	 * class's least distance, D-128; each side's class keeps its own, {@code sc34}).
+	 */
 	@SerializedName("b")
-	public int minOriginDistance = 416;
+	public int minOriginDistance = 600;
 	/** The square's side (blocks; whole chunks, 32 to 128). */
 	@SerializedName("c")
 	public int side = 96;
@@ -90,6 +93,10 @@ public final class Sc20Config implements ModConfig.Versioned, Sc2Kind.Gates {
 			darkRingSeconds = ModConfig.Upgrades.keepOrNew(darkRingSeconds, 4.0, d.darkRingSeconds);
 			darkPerVisit = ModConfig.Upgrades.keepOrNew(darkPerVisit, 400, d.darkPerVisit);
 			glimpseAfterRings = ModConfig.Upgrades.keepOrNew(glimpseAfterRings, 4, d.glimpseAfterRings);
+		}
+		if (version >= 1 && version < 5) {
+			// 4 to 5 (round 4, D-127, D-128): no place within the small class's distance of the spawn, where still version 4's.
+			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 416, new Sc20Config().minOriginDistance);
 		}
 		version = CURRENT;
 		return true;

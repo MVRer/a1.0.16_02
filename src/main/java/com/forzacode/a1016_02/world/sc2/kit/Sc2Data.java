@@ -30,7 +30,9 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * place with how it was started (to rebuild its interior), who has been inside it and what it has answered; each
  * player's last time inside any of them and the answers each one had; what a feature fixed on its first build
  * ({@link Plans}: the line's segments, key {@code plans}; the crumbs' lines, key {@code c}); what worldgen decided for
- * each candidate chunk ({@link Decided}, key {@code d}: 8 bytes a refused candidate, 72 a made one). Every field is optional and read leniently, one
+ * each candidate chunk ({@link Decided}, key {@code d}: 8 bytes a refused candidate, 72 a made one, 80 with round 4's class
+ * and hour); each made site's state past pending (round 4, key {@code s}: deferred, built or refused for good, 16 bytes a
+ * site). Every field is optional and read leniently, one
  * entry at a time: a save from before loads with nothing, an older jar skips the key, and an entry that cannot be read
  * (a kind this jar does not know) is left out rather than failing the rest. Server thread only; every change marks the
  * data dirty. At most a few hundred bytes per place (D-104: 2 KB).
@@ -169,7 +171,11 @@ public final class Sc2Data {
 			Codec.unboundedMap(Codec.STRING, CompoundTag.CODEC).lenientOptionalFieldOf("plans", Map.of()).forGetter(Sc2Data::plans),
 			Codec.unboundedMap(Codec.STRING, Codec.LONG_STREAM.xmap(java.util.stream.LongStream::toArray, java.util.Arrays::stream))
 					.lenientOptionalFieldOf("d", Map.of()).forGetter(Sc2Data::decidedArrays),
-			Codec.unboundedMap(Codec.STRING, CompoundTag.CODEC).lenientOptionalFieldOf("c", Map.of()).forGetter(Sc2Data::lines)
+			Codec.unboundedMap(Codec.STRING, CompoundTag.CODEC).lenientOptionalFieldOf("c", Map.of()).forGetter(Sc2Data::lines),
+			Codec.unboundedMap(Codec.STRING, Codec.LONG_STREAM.xmap(java.util.stream.LongStream::toArray, java.util.Arrays::stream))
+					.lenientOptionalFieldOf("s", Map.of()).forGetter(Sc2Data::stateArrays),
+			Codec.unboundedMap(Codec.STRING, Codec.LONG_STREAM.xmap(java.util.stream.LongStream::toArray, java.util.Arrays::stream))
+					.lenientOptionalFieldOf("a", Map.of()).forGetter(Sc2Data::advancedArrays)
 	).apply(i, Sc2Data::new));
 
 	private final Map<String, Known> places = new LinkedHashMap<>();
@@ -182,6 +188,10 @@ public final class Sc2Data {
 	private final Map<String, CompoundTag> lines = new LinkedHashMap<>();
 	/** {@link Decided}'s records by group (a kind's refused chunks, or its made records), each a run of longs. */
 	private final Map<String, it.unimi.dsi.fastutil.longs.LongArrayList> decided = new LinkedHashMap<>();
+	/** Each made site's state past pending, by kind: its candidate chunk to the state's code ({@code Sites.State#code}). */
+	private final Map<String, it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap> states = new LinkedHashMap<>();
+	/** Each deferred site's advanced arrival hour (R4-1, D-130's advance), by kind: its candidate chunk to the hour. */
+	private final Map<String, it.unimi.dsi.fastutil.longs.Long2DoubleLinkedOpenHashMap> advanced = new LinkedHashMap<>();
 	private int placesVersion;
 	private Runnable dirty = () -> {
 	};
@@ -191,8 +201,19 @@ public final class Sc2Data {
 	}
 
 	private Sc2Data(List<Known> places, List<PlayerMarks> players, Map<String, CompoundTag> plans, Map<String, long[]> decided,
-			Map<String, CompoundTag> lines) {
+			Map<String, CompoundTag> lines, Map<String, long[]> states, Map<String, long[]> advanced) {
 		places.forEach(this::put);
+		advanced.forEach((kind, pairs) -> {
+			for (int i = 0; i + 1 < pairs.length; i += 2) {
+				this.advanced.computeIfAbsent(kind, k -> new it.unimi.dsi.fastutil.longs.Long2DoubleLinkedOpenHashMap()).put(pairs[i],
+						Double.longBitsToDouble(pairs[i + 1]));
+			}
+		});
+		states.forEach((kind, pairs) -> {
+			for (int i = 0; i + 1 < pairs.length; i += 2) {
+				this.states.computeIfAbsent(kind, k -> new it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap()).put(pairs[i], (int) pairs[i + 1]);
+			}
+		});
 		plans.forEach((key, tag) -> this.plans.put(key, tag.copy()));
 		lines.forEach((key, tag) -> this.lines.put(key, tag.copy()));
 		decided.forEach((key, longs) -> this.decided.put(key, new it.unimi.dsi.fastutil.longs.LongArrayList(longs)));
@@ -232,7 +253,72 @@ public final class Sc2Data {
 
 	/** True if nothing is remembered (the key is then not written). */
 	public boolean isEmpty() {
-		return places.isEmpty() && trespass.isEmpty() && playerSpent.isEmpty() && plans.isEmpty() && decided.isEmpty() && lines.isEmpty();
+		return places.isEmpty() && trespass.isEmpty() && playerSpent.isEmpty() && plans.isEmpty() && decided.isEmpty() && lines.isEmpty()
+				&& states.isEmpty() && advanced.isEmpty();
+	}
+
+	/** Each site's saved state by kind, as pairs of a candidate chunk and its state's code (a copy each). */
+	private Map<String, long[]> stateArrays() {
+		Map<String, long[]> out = new LinkedHashMap<>();
+		states.forEach((kind, map) -> {
+			long[] pairs = new long[map.size() * 2];
+			int i = 0;
+			for (it.unimi.dsi.fastutil.longs.Long2IntMap.Entry e : map.long2IntEntrySet()) {
+				pairs[i++] = e.getLongKey();
+				pairs[i++] = e.getIntValue();
+			}
+			out.put(kind, pairs);
+		});
+		return out;
+	}
+
+	/** Each site's saved state ({@link Decided}'s, round 4): by kind, its candidate chunk ({@code ChunkPos#pack}) to its code. */
+	public Map<String, Map<Long, Integer>> siteStates() {
+		Map<String, Map<Long, Integer>> out = new LinkedHashMap<>();
+		states.forEach((kind, map) -> out.put(kind, new LinkedHashMap<>(map)));
+		return out;
+	}
+
+	/** Keeps a site's state (its code; a later one replaces it). */
+	public void siteState(String kind, long chunk, int code) {
+		it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap map = states.computeIfAbsent(kind, k -> new it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap());
+		boolean had = map.containsKey(chunk);
+		int before = map.put(chunk, code);
+		if (!had || before != code) {
+			dirty.run();
+		}
+	}
+
+	/** Each deferred site's advanced hour by kind, as pairs of a candidate chunk and the hour's bits (a copy each). */
+	private Map<String, long[]> advancedArrays() {
+		Map<String, long[]> out = new LinkedHashMap<>();
+		advanced.forEach((kind, map) -> {
+			long[] pairs = new long[map.size() * 2];
+			int i = 0;
+			for (it.unimi.dsi.fastutil.longs.Long2DoubleMap.Entry e : map.long2DoubleEntrySet()) {
+				pairs[i++] = e.getLongKey();
+				pairs[i++] = Double.doubleToLongBits(e.getDoubleValue());
+			}
+			out.put(kind, pairs);
+		});
+		return out;
+	}
+
+	/** Each deferred site's advanced arrival hour ({@link Decided#advance}, R4-1): by kind, its candidate chunk to the hour. */
+	public Map<String, Map<Long, Double>> advancedHours() {
+		Map<String, Map<Long, Double>> out = new LinkedHashMap<>();
+		advanced.forEach((kind, map) -> out.put(kind, new LinkedHashMap<>(map)));
+		return out;
+	}
+
+	/** Keeps a site's advanced arrival hour (a later one replaces it). */
+	public void advancedHour(String kind, long chunk, double hour) {
+		it.unimi.dsi.fastutil.longs.Long2DoubleLinkedOpenHashMap map = advanced.computeIfAbsent(kind, k -> new it.unimi.dsi.fastutil.longs.Long2DoubleLinkedOpenHashMap());
+		boolean had = map.containsKey(chunk);
+		double before = map.put(chunk, hour);
+		if (!had || before != hour) {
+			dirty.run();
+		}
 	}
 
 	/** {@link Decided}'s records by group, each a copy (its own format). */
@@ -305,6 +391,18 @@ public final class Sc2Data {
 			return false;
 		}
 		put(known);
+		placesVersion++;
+		dirty.run();
+		return true;
+	}
+
+	/** Tests: forgets a known place (its record, visits and spending with it); false if it was not known. */
+	public boolean forget(Remains.Place place) {
+		String key = keys.remove(place);
+		if (key == null) {
+			return false;
+		}
+		places.remove(key);
 		placesVersion++;
 		dirty.run();
 		return true;

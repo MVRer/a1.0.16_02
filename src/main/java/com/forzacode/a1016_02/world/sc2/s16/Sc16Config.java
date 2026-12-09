@@ -13,15 +13,18 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class Sc16Config implements ModConfig.Versioned, Sc2Kind.Gates {
 	public static final String SECTION = "sc16";
-	public static final int CURRENT = 4;
+	public static final int CURRENT = 5;
 
 	public int version = 0;
 	/** The lowest stage whose new land may hold one (0: from the world's creation, D-108). */
 	@SerializedName("a")
 	public int fromStage = 0;
-	/** No start nearer than this to (0, 0) or to the world spawn (blocks). */
+	/**
+	 * No start nearer than this to (0, 0) or to the world spawn (blocks; version 5: the small class's least distance, D-128;
+	 * each size's class keeps its own, {@code sc34}).
+	 */
 	@SerializedName("b")
-	public int minOriginDistance = 352;
+	public int minOriginDistance = 600;
 	/** On land, the ground under the footprint (9 samples) varies at most this much (blocks). */
 	@SerializedName("c")
 	public int maxGroundSpread = 16;
@@ -151,6 +154,10 @@ public final class Sc16Config implements ModConfig.Versioned, Sc2Kind.Gates {
 			darkEveryMin = ModConfig.Upgrades.keepOrNew(darkEveryMin, 8.0, d.darkEveryMin);
 			darkEveryMax = ModConfig.Upgrades.keepOrNew(darkEveryMax, 12.0, d.darkEveryMax);
 			glimpseAfter = ModConfig.Upgrades.keepOrNew(glimpseAfter, 4, d.glimpseAfter);
+		}
+		if (version >= 1 && version < 5) {
+			// 4 to 5 (round 4, D-127, D-128): no place within the small class's distance of the spawn, where still version 4's.
+			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 352, new Sc16Config().minOriginDistance);
 		}
 		version = CURRENT;
 		return true;

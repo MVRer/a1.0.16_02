@@ -98,6 +98,11 @@ public class SelfCreated2PacingTests {
 	 * below a pyramid's pit: R3-P), for the per-feature shares.
 	 */
 	static final List<String> FEATURES = List.of("21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33");
+	/**
+	 * R4-P: the features whose moment needs one of his places (22 one known within its reach, 31 and 31c one at hand, the
+	 * crumbs' 32 a place's line, 33 a pyramid's pit); the rest need none.
+	 */
+	static final Set<String> NEEDS_A_PLACE = Set.of("22", "31", "32", "33");
 
 	/** The feature a second-wave card or moment ({@code DirectorSim.Kind.MOMENT}: 32b, 32c, 33) is, or null. */
 	static String feature(String cardId) {
@@ -138,11 +143,12 @@ public class SelfCreated2PacingTests {
 	 * most in an hour of a run, how many came before their stage or in Alone; how many runs had their first real moment
 	 * of the wave by 1.5 h into Proximity (of those that reached it); the first hunt's median hour; and per number of
 	 * sessions (3 and 5): the runs that lasted that many, each feature's share of them that met it for real, a hunt's
-	 * share, the features met on average.
+	 * share, the features met on average. R4-P: the real ones from Proximity that need one of his places
+	 * ({@link #NEEDS_A_PLACE}) a played hour.
 	 */
 	record Experience(double tracesPerHour, double proximityPerHour, double proximityRealPerHour, double share, int mostInAnHour, int beforeStage,
 			int beatRuns, int beatBy, double firstHuntMedian, Map<Integer, Integer> sessionRuns, Map<Integer, Map<String, Integer>> met,
-			Map<Integer, Integer> hunt, Map<Integer, Double> distinct) {
+			Map<Integer, Integer> hunt, Map<Integer, Double> distinct, double proximityPlaceRealPerHour) {
 		static Experience of(List<DirectorSim.Result> runs, Map<String, CardInfo> byId) {
 			long hour = runs.isEmpty() ? 1 : runs.getFirst().rules.hourTicks;
 			double tracesH = 0;
@@ -150,6 +156,7 @@ public class SelfCreated2PacingTests {
 			int traces = 0;
 			int proximity = 0;
 			int proximityReal = 0;
+			int proximityPlace = 0;
 			int all = 0;
 			int wave = 0;
 			int most = 0;
@@ -191,6 +198,7 @@ public class SelfCreated2PacingTests {
 					} else if (e.stage().atLeast(Stage.PROXIMITY)) {
 						proximity++;
 						proximityReal += e.fake() ? 0 : 1;
+						proximityPlace += !e.fake() && NEEDS_A_PLACE.contains(f) ? 1 : 0;
 					}
 					if (!beat && !e.fake() && proximityAt >= 0 && e.play() >= proximityAt) {
 						beat = true;
@@ -232,7 +240,8 @@ public class SelfCreated2PacingTests {
 			hunts.sort(null);
 			return new Experience(tracesH <= 0 ? 0 : traces / tracesH, proximityH <= 0 ? 0 : proximity / proximityH,
 					proximityH <= 0 ? 0 : proximityReal / proximityH, all == 0 ? 0 : wave / (double) all, most, early, beatRuns, beatBy,
-					hunts.size() * 2 <= runs.size() ? Double.POSITIVE_INFINITY : hunts.get(runs.size() / 2), sessionRuns, met, hunt, distinct);
+					hunts.size() * 2 <= runs.size() ? Double.POSITIVE_INFINITY : hunts.get(runs.size() / 2), sessionRuns, met, hunt, distinct,
+					proximityH <= 0 ? 0 : proximityPlace / proximityH);
 		}
 
 		/** The share of the runs of {@code n} sessions that met this feature for real. */
@@ -257,9 +266,10 @@ public class SelfCreated2PacingTests {
 
 		String summary() {
 			StringBuilder out = new StringBuilder(String.format(Locale.ROOT,
-					"the second wave: Traces %.2f/h, from Proximity %.2f/h (%.2f real), %.1f%% of every fire, at most %d in an hour; the first real one by"
-							+ " Proximity + 1.5 h in %.0f%%; the first hunt's median %.1f h",
-					tracesPerHour, proximityPerHour, proximityRealPerHour, 100 * share, mostInAnHour, 100 * beatShare(), firstHuntMedian));
+					"the second wave: Traces %.2f/h, from Proximity %.2f/h (%.2f real: %.2f needing a place, %.2f not), %.1f%% of"
+							+ " every fire, at most %d in an hour; the first real one by Proximity + 1.5 h in %.0f%%; the first hunt's median %.1f h",
+					tracesPerHour, proximityPerHour, proximityRealPerHour, proximityPlaceRealPerHour, proximityRealPerHour - proximityPlaceRealPerHour,
+					100 * share, mostInAnHour, 100 * beatShare(), firstHuntMedian));
 			for (int n : List.of(3, 5)) {
 				out.append(String.format(Locale.ROOT, "; %d sessions (%d runs): %.2f features, a hunt %.0f%% |", n, sessionRuns.getOrDefault(n, 0), distinct(n),
 						100 * hunt(n)));

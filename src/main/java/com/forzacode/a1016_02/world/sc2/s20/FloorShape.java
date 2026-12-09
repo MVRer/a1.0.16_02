@@ -14,6 +14,7 @@ import com.forzacode.a1016_02.world.sc2.kit.Writer;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
@@ -36,7 +37,10 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  * of two glass blocks at eye height in each wall, and its two torches on the side walls a block in from the doorway, so
  * the light spills out of it onto the grass at night (R11-5); 3 (R3-3, D-110, D-115), up to 192 (12 chunks, its box read
  * from 7 x 7 samples), and fullbright: the lighting fault over the whole floor and on its faces (the cut cliffs over it,
- * the built sides in front of them), the flat test world lit for nobody.
+ * the built sides in front of them), the flat test world lit for nobody; 4 (round 4, R4-S, D-132,
+ * docs/SELF_CREATED_2_R4.md), the sign quiet, every block but the lights as 3 builds it: the lighting fault only over the
+ * chunk-aligned 16 x 16 holding the doorway's outside cell ({@link #wayInSquare}) at {@link Fault#quietLevel}, over the
+ * grass's plants ({@link Fault#quiet}); no light on the faces.
  *
  * <p>The start's origin is the square's middle (a chunk corner) at the floor's height; its variant the side in chunks.
  * The place's anchor is the middle of the building's inside at its floor, its mouth the cell outside the doorway, its
@@ -60,7 +64,9 @@ public final class FloorShape implements Shape {
 	/** The widest square (blocks; version 3). */
 	public static final int SIDE_MAX = 192;
 	/** The shape's current version (R12-2). */
-	public static final int VERSION = 3;
+	public static final int VERSION = 4;
+	/** Version 4 (R4-S, D-132): the quiet sign. */
+	public static final int QUIET_FROM = 4;
 
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	private static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -157,8 +163,43 @@ public final class FloorShape implements Shape {
 		return new BoundingBox(minX, floor, minZ, maxX, floor, maxZ);
 	}
 
+	/**
+	 * Version {@value #QUIET_FROM}'s one lit square (D-132): the chunk-aligned 16 x 16 holding the cell outside the doorway
+	 * ({@link #entrance}), from the floor to {@value #INSIDE_UP} over it; null before.
+	 */
+	@Override
+	public @org.jspecify.annotations.Nullable BoundingBox quietSquare() {
+		return wayInSquare();
+	}
+
+	/** {@link #quietSquare}: the chunk holding the doorway's outside cell (version {@value #QUIET_FROM}), else null. */
+	public @org.jspecify.annotations.Nullable BoundingBox wayInSquare() {
+		if (version < QUIET_FROM) {
+			return null;
+		}
+		BlockPos e = entrance();
+		return Fault.chunkSquare(e.getX(), e.getZ(), floor, floor + INSIDE_UP);
+	}
+
+	/** {@link #wayInSquare} of a recorded place of any version: the chunk holding its entrance (the answers' check). */
+	public static ChunkPos wayInChunk(Remains.Place place) {
+		return ChunkPos.containing(place.entrance());
+	}
+
 	public Frame house() {
 		return house;
+	}
+
+	/** Its size class (docs/SELF_CREATED_2_R4.md, D-128): the 64 small, the 96 and the 128 medium, the 192 large. */
+	@Override
+	public com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass() {
+		return sizeClass(side);
+	}
+
+	/** {@link #sizeClass} of a square's side (blocks). */
+	public static com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass(int side) {
+		return side <= 64 ? com.forzacode.a1016_02.world.sc2.kit.SizeClass.SMALL
+				: side <= 128 ? com.forzacode.a1016_02.world.sc2.kit.SizeClass.MEDIUM : com.forzacode.a1016_02.world.sc2.kit.SizeClass.LARGE;
 	}
 
 	@Override
@@ -213,7 +254,10 @@ public final class FloorShape implements Shape {
 			});
 		}
 		building(w);
-		if (version >= 3) {
+		if (version >= QUIET_FROM) {
+			// Version 4 (D-132): the way in's chunk only, quiet; the building's roof in it takes its lights as the floor does.
+			Fault.quiet(w, wayInSquare(), floor + INSIDE_UP, true);
+		} else if (version >= 3) {
 			// Version 3 (D-110, D-115): the whole square lit as at noon for nobody, the fullbright test world, its cut
 			// cliffs and built sides with it (the faces a viewer far off sees: a lit square on level land is edge-on).
 			Fault.light(w, square(), floor + INSIDE_UP);

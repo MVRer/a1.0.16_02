@@ -532,6 +532,56 @@ public class SelfCreated2LineTests {
 		helper.succeed();
 	}
 
+	/**
+	 * Round 4 (docs/SELF_CREATED_2_R4.md): a segment is a large site decided once, at the first chunk that would build it.
+	 * With the clock shut it builds nothing and is refused for good: the clock opened later, its hour long come, it still
+	 * builds nothing and shows no mark. In another world (another salt) whose first chunk comes with its hour come, it
+	 * stands and builds.
+	 */
+	@GameTest(environment = ENV19, maxTicks = 400)
+	public void aSegmentIsDecidedOnceAtItsFirstChunkAndARefusalIsForGood(GameTestHelper helper) {
+		ServerLevel level = helper.getLevel();
+		int minY = level.getMinY();
+		int maxY = level.getMaxY();
+		Sc19Config config = far(slotX(16), 320);
+		com.forzacode.a1016_02.world.sc2.kit.Sc34Config sites = new com.forzacode.a1016_02.world.sc2.kit.Sc34Config();
+		Snapshot shut = snapshot(true, Stage.TRACES, config, new Sc20Config()).withSites(sites);
+		Snapshot open = shut.withHours(1_000.0);
+		Snapshot other = new Snapshot(true, Stage.TRACES, BlockPos.ZERO, shut.seed(), shut.salt() + 1, Map.of(S19.ID, config, S20.ID, new Sc20Config()), true,
+				1_000.0, sites);
+		LineFeature.forgetFixed(shut);
+		LineFeature.forgetFixed(other);
+		Recorder.drain(new Sc2Data());
+		try {
+			LinePlan.Segment planned = arm(LineFeature.planned(shut, minY, maxY), LinePlan.Arm.EAST);
+			helper.assertTrue(com.forzacode.a1016_02.world.sc2.kit.Sites.distance(planned.box(), BlockPos.ZERO) >= sites.minDistance(
+					com.forzacode.a1016_02.world.sc2.kit.SizeClass.LARGE), "the test's segment is nearer than the large class: the test proves nothing");
+			Terrain noise = Terrains.noise(level);
+			int oy = new LineShape(planned, noise).opening(noise, planned.holes().getFirst())[0];
+			flat(level, new BoundingBox(planned.t0() - 4, GRASS - 2, -3, planned.t1() + 4, oy + 3, 3));
+			ChunkGenerator generator = level.getChunkSource().getGenerator();
+			ChunkPos first = new ChunkPos(planned.p0() >> 4, 0);
+			helper.assertTrue(!LineFeature.standing(shut, planned, false) && LineFeature.segments(shut, minY, maxY).isEmpty(),
+					"an undecided segment stands");
+			helper.assertTrue(LineFeature.decorate(level, generator, first, shut) == 0, "built with the clock shut");
+			helper.assertTrue(LineFeature.decorate(level, generator, first, open) == 0 && !LineFeature.standing(open, planned, true)
+					&& LineFeature.fixed(shut.seed(), shut.salt(), LinePlan.Arm.EAST) == null, "a refused segment was decided again");
+			helper.assertFalse(com.forzacode.a1016_02.world.sc2.s19.LineMarker.shows(open, ChunkPos.containing(new BlockPos(planned.x((planned.t0() + planned.t1()) / 2), 0,
+					planned.z((planned.t0() + planned.t1()) / 2))), true, minY, maxY), "a refused segment's mark shows");
+			// Another world, its hour come at its first chunk: it stands and builds.
+			LinePlan.Segment there = arm(LineFeature.planned(other, minY, maxY), LinePlan.Arm.EAST);
+			int oy2 = new LineShape(there, noise).opening(noise, there.holes().getFirst())[0];
+			flat(level, new BoundingBox(there.t0() - 4, GRASS - 2, Math.min(-3, there.plane() - 3), there.t1() + 4, oy2 + 3, Math.max(3, there.plane() + 3)));
+			helper.assertTrue(LineFeature.decorate(level, generator, new ChunkPos(there.p0() >> 4, 0), other) > 0 && LineFeature.standing(other, there, false)
+					&& arm(LineFeature.segments(other, minY, maxY), LinePlan.Arm.EAST).equals(there), "a due segment did not stand");
+		} finally {
+			LineFeature.forgetFixed(shut);
+			LineFeature.forgetFixed(other);
+			Recorder.drain(new Sc2Data());
+		}
+		helper.succeed();
+	}
+
 	// --- FIX-R3-E: clear of the places ---
 
 	/**
@@ -740,8 +790,10 @@ public class SelfCreated2LineTests {
 		Map<Long, List<SelfCreated3FindTests.Place>> recorded = survey ? Map.of() : recordedPlaces();
 		List<String> fixture = new ArrayList<>();
 		Map<String, Holder<Structure>> structures = Sc2RealNoise.structures(level);
+		// Round 3's numbers, pinned (round 4 moved the places and the line out; the fixture and the clearance it checks are
+		// round 3's): its sets, R0s, spacing and line.
 		SelfCreated3FindTests.Era era = SelfCreated3FindTests.after(level, structures);
-		Sc19Config c = new Sc19Config();
+		Sc19Config c = SelfCreated4FindTests.r3Line();
 		int band = LinePlan.CLEARANCE + LinePlan.PLACE_REACH + LineShape.LIT_REACH + 256;
 		List<String> wrong = Collections.synchronizedList(new ArrayList<>());
 		// segments, met a place as planned, kept their near end, begun past a place, none left; places; the farthest reach;
@@ -752,7 +804,7 @@ public class SelfCreated2LineTests {
 			if (next[0] < worldSeeds.size()) {
 				long seed = worldSeeds.get(next[0]++);
 				Sc2RealNoise.World world = Sc2RealNoise.normal(level, seed);
-				Snapshot snapshot = Sc2RealNoise.snapshot(seed);
+				Snapshot snapshot = new Snapshot(true, com.forzacode.a1016_02.core.Stage.TRACES, BlockPos.ZERO, seed, 7L, SelfCreated4FindTests.r3Configs());
 				List<LinePlan.Segment> planned = LinePlan.of(seed, 7L, c, world.minY(), world.maxY());
 				Map<String, List<Long>> nanos = new java.util.concurrent.ConcurrentHashMap<>();
 				List<SelfCreated3FindTests.Place> places = SelfCreated3FindTests.placesIn(level, world, structures, era, BlockPos.ZERO, snapshot,
@@ -1477,7 +1529,8 @@ public class SelfCreated2LineTests {
 		flat(level, new BoundingBox(px - 6, GRASS, s.t0() - 4, px + 6, s.top(), s.t1() + 4));
 		fill(level, new BoundingBox(px - 6, GRASS, pond - 6, px + 6, GRASS, pond + 7), Blocks.WATER.defaultBlockState());
 		Terrains.Frozen terrain = Live.terrain(level);
-		LineShape shape = new LineShape(s, terrain);
+		// Version 4's lights at every opening (version 5 lights the way in's only: SelfCreated4SignsTests).
+		LineShape shape = new LineShape(s, terrain, 4);
 		helper.assertTrue(shape.version() == 4, "version " + shape.version());
 		Live.place(level, S19.KIND, shape, terrain, s.start());
 		Live.settleLight(level, shape.box());
@@ -1578,7 +1631,8 @@ public class SelfCreated2LineTests {
 		LinePlan.Segment s = LinePlan.cut(LinePlan.Arm.SOUTH, px, BASE_Z, 512, 0x19B0L, 48, 9, level.getMinY() + 6, level.getMaxY() - 6);
 		flat(level, new BoundingBox(px - 6, GRASS, s.t0() - 4, px + 6, s.top(), s.t1() + 4));
 		Terrains.Frozen terrain = Live.terrain(level);
-		LineShape shape = new LineShape(s, terrain);
+		// Version 4: every opening lit, so the mend takes lights at each (version 5's openings but the way in have none).
+		LineShape shape = new LineShape(s, terrain, 4);
 		Live.Result built = Live.place(level, S19.KIND, shape, terrain, s.start());
 		Remains.Place place = built.place();
 		List<Integer> holes = s.holes();

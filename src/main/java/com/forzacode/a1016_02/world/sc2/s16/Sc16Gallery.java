@@ -6,6 +6,8 @@ import java.util.List;
 import com.forzacode.a1016_02.core.Gallery;
 import com.forzacode.a1016_02.core.GalleryProps;
 import com.forzacode.a1016_02.world.live.NewScarPlacer;
+import com.forzacode.a1016_02.world.sc2.kit.Fault;
+import com.forzacode.a1016_02.world.sc2.kit.FaultGallery;
 import com.forzacode.a1016_02.world.sc2.kit.Live;
 import com.forzacode.a1016_02.world.sc2.kit.Sc2Kind;
 import com.forzacode.a1016_02.world.sc2.kit.Start;
@@ -33,7 +35,11 @@ final class Sc16Gallery {
 	/** How far north the copy for the section stands. */
 	static final int SECTION_AWAY = 480;
 
-	private record Spec(String id, int size, boolean sealed, boolean light, boolean sea, long seed, boolean inside) {
+	/** {@code quiet}: -1 for round 3's exhibits; else round 4's quiet sign (D-132) at that level (0: {@link Fault#QUIET}), its night views only. */
+	private record Spec(String id, int size, boolean sealed, boolean light, boolean sea, long seed, boolean inside, int quiet) {
+		Spec(String id, int size, boolean sealed, boolean light, boolean sea, long seed, boolean inside) {
+			this(id, size, sealed, light, sea, seed, inside, -1);
+		}
 	}
 
 	private static final List<Spec> SPECS = List.of(
@@ -42,7 +48,15 @@ final class Sc16Gallery {
 			new Spec("16h", 3, false, true, false, 0x16F6L, true),
 			new Spec("16s", 1, true, false, false, 0x16C3L, false),
 			new Spec("16l", 1, false, true, false, 0x16D4L, false),
-			new Spec("16d", 1, false, true, true, 0x16E5L, false));
+			new Spec("16d", 1, false, true, true, 0x16E5L, false),
+			// Round 4 (R4-S, D-132): the quiet sign from 64, 96, 128 and 200 at midnight (q16 also d64): the lit 95 (its apex dark),
+			// the lit 127 and 191 (their apex light), the lit sea 95; q16 at the quiet level and either side of it.
+			new Spec("q16", 1, false, true, false, 0x16A1L, false, 0),
+			new Spec("q16_lo", 1, false, true, false, 0x16A1L, false, Fault.QUIET - 1),
+			new Spec("q16_hi", 1, false, true, false, 0x16A1L, false, Fault.QUIET + 1),
+			new Spec("q16l", 2, false, true, false, 0x16B2L, false, 0),
+			new Spec("q16h", 3, false, true, false, 0x16F6L, false, 0),
+			new Spec("q16d", 1, false, true, true, 0x16E5L, false, 0));
 
 	private Sc16Gallery() {
 	}
@@ -68,10 +82,23 @@ final class Sc16Gallery {
 		}
 		trees(level, base, r, facing, spec.sea());
 		Sc2Kind kind = spec.sea() ? S16.SEA_KIND : S16.KIND;
-		Live.Result built = Live.place(level, kind, new Start(base, facing, variant, spec.seed()));
+		Start start = new Start(base, facing, variant, spec.seed());
+		Live.Result built = spec.quiet() >= 0 ? Fault.quietAs(spec.quiet(), () -> Live.place(level, kind, start)) : Live.place(level, kind, start);
 		PyramidShape shape = (PyramidShape) built.shape();
 		BlockPos entrance = shape.entrance();
 		GalleryProps.scaleFigure(level, groundAt(level, shape.local(-2, 0, r + 2)), -90.0F);
+		if (spec.quiet() >= 0) {
+			Live.settleLight(level, built.box());
+			int lit = spec.quiet() > 0 ? spec.quiet() : Fault.QUIET;
+			List<Gallery.View> quiet = new ArrayList<>(Fault.quietAs(lit, () -> FaultGallery.quietViews(level, shape.sign(), facing, 2.0, spec.id().equals("q16"))));
+			if (shape.apexLit()) {
+				// The large and huge keep their apex light: from 200 out from the apex itself (the sign views' 200 is 200 out
+				// from the way in, the apex half the base further).
+				BlockPos apex = shape.apex().orElseThrow();
+				FaultGallery.quietViews(level, apex, facing, 0.5, false, "apex_").stream().filter(v -> v.name().equals("apex_n200")).forEach(quiet::add);
+			}
+			return new Gallery.Placed(built.box(), quiet, List.of());
+		}
 
 		BoundingBox mass = new BoundingBox(base.getX() - r, base.getY() - 1, base.getZ() - r, base.getX() + r, base.getY() + r, base.getZ() + r);
 		List<Gallery.View> views = new ArrayList<>(Gallery.standardViews(level, mass, entrance, facing));

@@ -385,7 +385,8 @@ public class SelfCreated2PyramidTests {
 		StructureSet set = level.registryAccess().lookupOrThrow(Registries.STRUCTURE_SET).getOrThrow(SET_KEY).value();
 		helper.assertTrue(set.placement() instanceof RaysPlacement, "the set is not on rays: " + set.placement());
 		RaysPlacement rays = (RaysPlacement) set.placement();
-		helper.assertTrue(rays.rays() == 6 && rays.first() == 416 && rays.step() == 448 && rays.jitterDegrees() == 8.0F && rays.jitterBlocks() == 48,
+		// Round 4 (D-127, SelfCreated4FindTests): four rays from 640, every 832 (round 3: six from 416, every 448).
+		helper.assertTrue(rays.rays() == 4 && rays.first() == 640 && rays.step() == 832 && rays.jitterDegrees() == 8.0F && rays.jitterBlocks() == 48,
 				"the rays' numbers");
 		helper.assertTrue(set.structures().size() == 2 && set.structures().stream().anyMatch(e -> e.structure().is(S16_KEY))
 				&& set.structures().stream().anyMatch(e -> e.structure().is(S16D_KEY)), "both forms in the set");
@@ -482,10 +483,13 @@ public class SelfCreated2PyramidTests {
 					&& level.getBlockState(now.local(0, 1, f)).isAir() && !level.getBlockState(now.local(-1, 0, f)).isAir()
 					&& !level.getBlockState(now.local(2, 0, f)).isAir(), "the cut at " + f);
 		}
-		// The top: version 2 a 3 x 3 level of glowstone, nothing over its middle; version 1 its single lit block.
+		// The top: version 2 a 3 x 3 level, nothing over its middle, glowstone on a lit one (version 7, R4-S: a lit 63 is small,
+		// its level plain brick: only the large and huge keep the light); version 1 its single lit block.
+		helper.assertTrue(!now.apexLit(), "a lit 63 of version " + now.version() + " keeps its apex light");
 		for (int dx = -1; dx <= 1; dx++) {
 			for (int dz = -1; dz <= 1; dz++) {
-				helper.assertTrue(level.getBlockState(new BlockPos(ox + dx, y0 + r - 1, oz + dz)).is(Blocks.GLOWSTONE), "the lit top at " + dx + " " + dz);
+				helper.assertTrue(level.getBlockState(new BlockPos(ox + dx, y0 + r - 1, oz + dz)).is(now.apexLit() ? Blocks.GLOWSTONE : Blocks.BRICKS), "the top at " + dx + " "
+						+ dz + ": " + level.getBlockState(new BlockPos(ox + dx, y0 + r - 1, oz + dz)));
 			}
 		}
 		helper.assertTrue(level.getBlockState(new BlockPos(ox, y0 + r, oz)).isAir() && now.apex().orElseThrow().equals(new BlockPos(ox, y0 + r - 1, oz)),

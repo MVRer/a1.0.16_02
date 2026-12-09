@@ -36,7 +36,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Builds a kind's shape into a running level exactly as worldgen would: for the gallery, tests and the dev-only gallery
  * command, <b>never game code</b> (a source test holds its callers to the gametest sources, {@code debug/gallery/**} and
- * files named {@code *Exhibit*} or {@code *Gallery*}: nothing generated at runtime, D-093). It writes chunk by chunk
+ * files named {@code *Exhibit*} or {@code *Gallery*}: nothing generated at runtime, D-093), with one exception since
+ * round 4 (D-125 amends D-093 for the places): the arrivals' builder ({@code world/sc2/arrive/ArrivalBuild}) writes a
+ * deferred site through worldgen's own path here ({@link #placeInChunk}, {@link #finishChunk}). It writes chunk by chunk
  * through the same {@link Writer} rules (the chunk's writable column, no neighbour updates; shape-checked blocks updated
  * from their neighbours once every chunk is written; light follows each block as the level sets it), over the level as
  * it was before ({@link Terrains.Frozen}). It loads (generates) what it needs, synchronously: the gallery's flat world is
@@ -170,23 +172,38 @@ public final class Live {
 	 */
 	public static void placeStart(ServerLevel level, StructureStart start) {
 		BoundingBox box = start.getBoundingBox();
-		ChunkGenerator generator = level.getChunkSource().getGenerator();
 		List<LevelChunk> chunks = new ArrayList<>();
 		for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
 			for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
 				ChunkPos chunk = new ChunkPos(cx, cz);
 				level.getChunkSource().addTicketWithRadius(NewScarPlacer.TICKET, chunk, 0);
-				LevelChunk levelChunk = level.getChunk(cx, cz);
-				chunks.add(levelChunk);
-				BoundingBox writable = new BoundingBox(chunk.getMinBlockX(), level.getMinY() + 1, chunk.getMinBlockZ(), chunk.getMaxBlockX(), level.getMaxY(),
-						chunk.getMaxBlockZ());
-				WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(level.getSeed()));
-				random.setDecorationSeed(level.getSeed(), chunk.getMinBlockX(), chunk.getMinBlockZ());
-				start.placeInChunk(level, level.structureManager(), generator, random, writable, chunk);
+				chunks.add(level.getChunk(cx, cz));
+				placeInChunk(level, start, chunk);
 			}
 		}
 		for (LevelChunk chunk : chunks) {
-			chunk.postProcessGeneration(level);
+			finishChunk(level, chunk);
 		}
+	}
+
+	/**
+	 * {@link #placeStart}'s first half for one chunk, loaded already: the start's pieces written into the chunk's column
+	 * as {@code applyBiomeDecoration} writes them (worldgen's decoration seed for the chunk, the column as the writable
+	 * box). The arrivals' builder (R4-1, {@code world/sc2/arrive/ArrivalBuild}) is its one game caller, one chunk a tick.
+	 */
+	public static void placeInChunk(ServerLevel level, StructureStart start, ChunkPos chunk) {
+		BoundingBox writable = new BoundingBox(chunk.getMinBlockX(), level.getMinY() + 1, chunk.getMinBlockZ(), chunk.getMaxBlockX(), level.getMaxY(),
+				chunk.getMaxBlockZ());
+		WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(level.getSeed()));
+		random.setDecorationSeed(level.getSeed(), chunk.getMinBlockX(), chunk.getMinBlockZ());
+		start.placeInChunk(level, level.structureManager(), level.getChunkSource().getGenerator(), random, writable, chunk);
+	}
+
+	/**
+	 * {@link #placeStart}'s second half for one chunk, once every chunk of the start is written: what vanilla does when a
+	 * chunk is promoted ({@code LevelChunk.postProcessGeneration}: the blocks marked while writing follow their neighbours).
+	 */
+	public static void finishChunk(ServerLevel level, LevelChunk chunk) {
+		chunk.postProcessGeneration(level);
 	}
 }

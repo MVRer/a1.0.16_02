@@ -50,13 +50,25 @@ import org.jspecify.annotations.Nullable;
  * while the snapshot is the live one: a test's own noise or snapshot ({@link Snapshot#install}) decides without keeping
  * ({@link Snapshot#installLive} keeps). The kit's gates ({@link Snapshot#refusal}:
  * the switch, the spawn not known yet, the stage, R0) come before and are never kept. Saved in {@link Sc2Data} under
- * {@code d} (8 bytes a refused candidate, 72 a made one), loaded and drained with {@link Plans}.
+ * {@code d} (8 bytes a refused candidate, 72 a made one; 80 since round 4), loaded and drained with {@link Plans}.
+ * <p>
+ * Round 4 (docs/SELF_CREATED_2_R4.md, "A site's states"): a made decision carries its size class and arrival hour
+ * ({@link Decision#size}, {@link Decision#arrival}), fixed when it is made. It is <em>pending</em> until its start chunk
+ * generates; then, and only then ({@link Sc2Structure#generate}: never when {@code /locate}, a crumb or a test asks), it
+ * becomes built (the clock open and its hour come) or deferred (or refused for good: a huge one, worldgen-only by the
+ * orchestrator's ruling 9; a large one only with {@code sc34 h} off). Pending and deferred sites are invisible
+ * ({@link #visible}: {@link #around}, {@link #made}, {@code /locate}, {@code Remains.predicted}) but count for the spacing
+ * rule ({@link #yields}) and for the line's clearance ({@link #within}). The states are saved under {@link Sc2Data}'s key {@code s}. A decision kept before round 4
+ * (no class) stays made, visible and due (D-133). The arrivals (R4-1) call {@link #deferred}, {@link #markBuilt},
+ * {@link #refuseForGood} and {@link #exists}, and {@link #advance} and {@link #hour} (D-130's advance).
  */
 public final class Decided {
 	/** The side of the squares {@link #around} decides at once and keeps (chunks: 512 blocks). */
 	public static final int REGION_CHUNKS = 32;
-	/** How many longs one made record takes when saved. */
+	/** How many longs one made record took when saved before round 4 (group {@code kind+}). */
 	static final int MADE_LONGS = 9;
+	/** How many longs one made record with its class and arrival hour takes (group {@code kind*}, round 4). */
+	static final int RULED_LONGS = 10;
 
 	/**
 	 * One candidate as worldgen decides it.
@@ -71,20 +83,40 @@ public final class Decided {
 	 * @param sign     its sign point ({@link Shape#sign}: where it shows itself from far)
 	 * @param probeY   the height of vanilla's biome probe (the ground at the origin's column)
 	 * @param why      {@code made}, or why not (in memory only: a loaded refusal says {@code kept})
+	 * @param size     its size class (round 4, D-128), or null: decided before round 4 or without its rules (made means
+	 *                 built when its start chunk generates, visible from its decision on, as in round 3)
+	 * @param arrival  the played hour from which it may be built (D-128, D-129; 0 without a class)
 	 */
 	public record Decision(String kind, ChunkPos chunk, @Nullable Start start, @Nullable BoundingBox box, BlockPos anchor, BlockPos entrance,
-			Direction facing, BlockPos sign, int probeY, String why) {
+			Direction facing, BlockPos sign, int probeY, String why, @Nullable SizeClass size, double arrival) {
+		/** A decision without round 4's class and hour (round 3's form). */
+		public Decision(String kind, ChunkPos chunk, @Nullable Start start, @Nullable BoundingBox box, BlockPos anchor, BlockPos entrance,
+				Direction facing, BlockPos sign, int probeY, String why) {
+			this(kind, chunk, start, box, anchor, entrance, facing, sign, probeY, why, null, 0.0);
+		}
+
 		public static Decision refused(String kind, ChunkPos chunk, String why) {
 			return new Decision(kind, chunk, null, null, BlockPos.ZERO, BlockPos.ZERO, Direction.NORTH, BlockPos.ZERO, 0, why);
 		}
 
+		/** Made, without a class (round 3's rules: due whenever its start chunk generates). */
 		public static Decision made(String kind, ChunkPos chunk, Start start, Shape shape, int probeY) {
+			return made(kind, chunk, start, shape, probeY, null, 0.0);
+		}
+
+		/** Made, with its class and arrival hour (round 4; the hour kept as a float, as it is saved). */
+		public static Decision made(String kind, ChunkPos chunk, Start start, Shape shape, int probeY, @Nullable SizeClass size, double arrival) {
 			return new Decision(kind, chunk, start, shape.box(), shape.anchor().immutable(), shape.entrance().immutable(), shape.entranceFacing(),
-					shape.sign().immutable(), probeY, "made");
+					shape.sign().immutable(), probeY, "made", size, size == null ? 0.0 : (double) (float) arrival);
 		}
 
 		public boolean made() {
 			return start != null;
+		}
+
+		/** True if it was made under round 4's rules (it has a class and an arrival hour, and a state). */
+		public boolean ruled() {
+			return start != null && size != null;
 		}
 
 		/** Where vanilla's biome check reads (the stub's position). */
@@ -102,6 +134,11 @@ public final class Decided {
 					start.variant()));
 		}
 
+		/** The group its record is saved in: {@code kind} refused, {@code kind+} made before round 4, {@code kind*} with a class. */
+		String group() {
+			return !made() ? kind : size == null ? kind + "+" : kind + RULED;
+		}
+
 		long[] toLongs() {
 			if (start == null || box == null) {
 				return new long[] {chunk.pack()};
@@ -109,8 +146,25 @@ public final class Decided {
 			// facing 3 bits, version 8, the probe's height 16, the variant whole (32: a kind may pack much into it).
 			long meta = (facing.get2DDataValue() & 0x7L) | (start.versionOr(Start.FIRST) & 0xFFL) << 3 | ((probeY + 32768L) & 0xFFFFL) << 11
 					| (start.variant() & 0xFFFFFFFFL) << 27;
-			return new long[] {chunk.pack(), start.origin().asLong(), start.seed(), BlockPos.asLong(box.minX(), box.minY(), box.minZ()),
+			long[] base = {chunk.pack(), start.origin().asLong(), start.seed(), BlockPos.asLong(box.minX(), box.minY(), box.minZ()),
 					BlockPos.asLong(box.maxX(), box.maxY(), box.maxZ()), anchor.asLong(), entrance.asLong(), sign.asLong(), meta};
+			if (size == null) {
+				return base;
+			}
+			// Round 4: the arrival hour (a float's bits) and the class (its code, 4 bits over them).
+			long[] out = java.util.Arrays.copyOf(base, RULED_LONGS);
+			out[MADE_LONGS] = (Float.floatToIntBits((float) arrival) & 0xFFFFFFFFL) | (SizeClass.code(size) & 0xFL) << 32;
+			return out;
+		}
+
+		/** A made record of round 4 (its class and arrival hour after round 3's nine longs). */
+		static Decision fromRuledLongs(String kind, long[] a, int at) {
+			Decision d = fromLongs(kind, a, at);
+			long sites = a[at + MADE_LONGS];
+			SizeClass size = SizeClass.ofCode((int) (sites >>> 32 & 0xFL));
+			double arrival = Float.intBitsToFloat((int) (sites & 0xFFFFFFFFL));
+			return new Decision(kind, d.chunk(), d.start(), d.box(), d.anchor(), d.entrance(), d.facing(), d.sign(), d.probeY(), d.why(), size,
+					size == null ? 0.0 : arrival);
 		}
 
 		static Decision fromLongs(String kind, long[] a, int at) {
@@ -131,13 +185,21 @@ public final class Decided {
 	private record Key(String kind, long chunk) {
 	}
 
+	/** The suffix of a kind's group of made records with a class (round 4). */
+	static final String RULED = "*";
+
 	/** The live overworld this cache belongs to (and the kit's structure sets in it, for the spacing rule). */
 	private record Live(Object generator, long seed, ChunkGeneratorStructureState state, Map<Structure, List<StructurePlacement>> placements,
 			List<StructureSet> sets) {
 	}
 
-	/** No two places' boxes nearer than this (blocks, across x and z; D-109's T6): the lesser place yields. */
-	public static final int NEAR = 96;
+	/**
+	 * No two places' boxes nearer than this (blocks, across x and z): the lesser place yields. 96 in round 3 (T6); 480
+	 * since round 4 (D-127: candidates may stay dense, the rule thins them; 640 in R4-0, raised density to about 0.95 a
+	 * km² after wave 1). A constant, not config: the rule must give the same answer whatever order a world's candidates are
+	 * decided in.
+	 */
+	public static final int NEAR = 480;
 
 	private static final Map<Key, CompletableFuture<Decision>> DECISIONS = new ConcurrentHashMap<>();
 	/** Each candidate's siting before the spacing rule (this run only; a made one is what {@link #yields} compares). */
@@ -145,6 +207,14 @@ public final class Decided {
 	private static final Map<Long, Decision> BY_SEED = new ConcurrentHashMap<>();
 	private static final Queue<Decision> NEW = new ConcurrentLinkedQueue<>();
 	private static final Map<Long, CompletableFuture<List<Decision>>> REGIONS = new ConcurrentHashMap<>();
+	/** Each made site's state past pending (round 4): deferred, built or refused for good; a made one with none is pending. */
+	private static final Map<Key, Sites.State> STATES = new ConcurrentHashMap<>();
+	private static final Queue<Key> NEW_STATES = new ConcurrentLinkedQueue<>();
+	/** Sites worldgen built since the server thread last took them ({@link #takeBuilt}: the crumbs' runtime laying). */
+	private static final Queue<Decision> BUILT = new ConcurrentLinkedQueue<>();
+	/** Each deferred site's advanced arrival hour (R4-1, D-130's advance): earlier than its own, never recomputed from it. */
+	private static final Map<Key, Double> ADVANCED = new ConcurrentHashMap<>();
+	private static final Queue<Key> NEW_ADVANCES = new ConcurrentLinkedQueue<>();
 	private static volatile @Nullable Live live;
 	private static volatile boolean ready;
 
@@ -160,10 +230,20 @@ public final class Decided {
 		BY_SEED.clear();
 		NEW.clear();
 		REGIONS.clear();
+		STATES.clear();
+		NEW_STATES.clear();
+		BUILT.clear();
+		ADVANCED.clear();
+		NEW_ADVANCES.clear();
 		data.decidedArrays().forEach((group, longs) -> {
 			boolean made = group.endsWith("+");
-			String kind = made ? group.substring(0, group.length() - 1) : group;
-			if (made) {
+			boolean ruled = group.endsWith(RULED);
+			String kind = made || ruled ? group.substring(0, group.length() - 1) : group;
+			if (ruled) {
+				for (int at = 0; at + RULED_LONGS <= longs.length; at += RULED_LONGS) {
+					keep(Decision.fromRuledLongs(kind, longs, at));
+				}
+			} else if (made) {
 				for (int at = 0; at + MADE_LONGS <= longs.length; at += MADE_LONGS) {
 					keep(Decision.fromLongs(kind, longs, at));
 				}
@@ -173,6 +253,29 @@ public final class Decided {
 				}
 			}
 		});
+		data.siteStates().forEach((kind, states) -> states.forEach((chunk, code) -> {
+			Sites.State state = Sites.State.ofCode(code);
+			if (state != null) {
+				STATES.put(new Key(kind, chunk), state);
+			}
+		}));
+		data.advancedHours().forEach((kind, hours) -> hours.forEach((chunk, hour) -> ADVANCED.put(new Key(kind, chunk), hour)));
+		// A site whose place is known was built, its state lost to a stop before the drain: pending, worldgen built it (its
+		// line handed to the runtime laying, as at generation); deferred, an arrival built it (its line is the arrival's own,
+		// laid in the tick it was made known and kept in the crumbs' data with it: never handed over again).
+		for (Sc2Data.Known known : data.places()) {
+			Decision d = BY_SEED.get(known.start().seed());
+			if (d == null || !d.ruled() || !d.kind().equals(known.kind())) {
+				continue;
+			}
+			Sites.State state = STATES.get(new Key(d.kind(), d.chunk().pack()));
+			if (state == null) {
+				setState(d, Sites.State.BUILT);
+				BUILT.add(d);
+			} else if (state == Sites.State.DEFERRED) {
+				setState(d, Sites.State.BUILT);
+			}
+		}
 		ready = true;
 	}
 
@@ -220,15 +323,29 @@ public final class Decided {
 
 	/** True while something decided waits to be kept. Any thread. */
 	static boolean pending() {
-		return !NEW.isEmpty();
+		return !NEW.isEmpty() || !NEW_STATES.isEmpty() || !NEW_ADVANCES.isEmpty();
 	}
 
 	/** Keeps everything decided since the last drain in {@code data}; returns how many. Server thread. */
 	static int drain(Sc2Data data) {
 		int kept = 0;
 		for (Decision d = NEW.poll(); d != null; d = NEW.poll()) {
-			data.decide(d.made() ? d.kind() + "+" : d.kind(), d.toLongs());
+			data.decide(d.group(), d.toLongs());
 			kept++;
+		}
+		for (Key key = NEW_STATES.poll(); key != null; key = NEW_STATES.poll()) {
+			Sites.State state = STATES.get(key);
+			if (state != null) {
+				data.siteState(key.kind(), key.chunk(), state.code());
+				kept++;
+			}
+		}
+		for (Key key = NEW_ADVANCES.poll(); key != null; key = NEW_ADVANCES.poll()) {
+			Double hour = ADVANCED.get(key);
+			if (hour != null) {
+				data.advancedHour(key.kind(), key.chunk(), hour);
+				kept++;
+			}
 		}
 		return kept;
 	}
@@ -241,6 +358,11 @@ public final class Decided {
 		BY_SEED.clear();
 		NEW.clear();
 		REGIONS.clear();
+		STATES.clear();
+		NEW_STATES.clear();
+		BUILT.clear();
+		ADVANCED.clear();
+		NEW_ADVANCES.clear();
 	}
 
 	// --- reading and deciding ---
@@ -292,7 +414,29 @@ public final class Decided {
 		SITED.keySet().removeIf(key -> key.kind().equals(kind));
 		BY_SEED.values().removeIf(d -> d.kind().equals(kind));
 		NEW.removeIf(d -> d.kind().equals(kind));
+		STATES.keySet().removeIf(key -> key.kind().equals(kind));
+		NEW_STATES.removeIf(key -> key.kind().equals(kind));
+		BUILT.removeIf(d -> d.kind().equals(kind));
+		ADVANCED.keySet().removeIf(key -> key.kind().equals(kind));
+		NEW_ADVANCES.removeIf(key -> key.kind().equals(kind));
 		REGIONS.clear();
+	}
+
+	/** Tests: forgets the decision of this kind in this chunk here (not in any data): its state and any hand-off too. */
+	public static void forget(String kind, ChunkPos chunk) {
+		Key key = new Key(kind, chunk.pack());
+		CompletableFuture<Decision> f = DECISIONS.remove(key);
+		SITED.remove(key);
+		Decision d = f != null && f.isDone() && !f.isCompletedExceptionally() ? f.join() : null;
+		if (d != null && d.made()) {
+			BY_SEED.remove(d.start().seed(), d);
+		}
+		NEW.removeIf(x -> x.kind().equals(kind) && x.chunk().equals(chunk));
+		STATES.remove(key);
+		NEW_STATES.removeIf(key::equals);
+		BUILT.removeIf(x -> x.kind().equals(kind) && x.chunk().equals(chunk));
+		ADVANCED.remove(key);
+		NEW_ADVANCES.removeIf(key::equals);
 	}
 
 	/**
@@ -433,14 +577,267 @@ public final class Decided {
 		return f != null && f.isDone() && !f.isCompletedExceptionally() ? f.join() : null;
 	}
 
-	/** The made decision whose start has this seed (a place's {@code seed}), or null. Any thread. */
+	/** The made decision whose start has this seed (a place's {@code seed}), or null (any state). Any thread. */
 	public static @Nullable Decision bySeed(long seed) {
 		return BY_SEED.get(seed);
 	}
 
-	/** Every made decision kept so far (a new list). Any thread. */
+	/** Every made decision kept so far that is {@link #visible} (built, or kept before round 4) (a new list). Any thread. */
 	public static List<Decision> made() {
+		List<Decision> out = new ArrayList<>();
+		for (Decision d : BY_SEED.values()) {
+			if (visible(d)) {
+				out.add(d);
+			}
+		}
+		return out;
+	}
+
+	/** Every made decision kept so far, whatever its state (pending and deferred ones too) (a new list). Any thread. */
+	public static List<Decision> decided() {
 		return List.copyOf(BY_SEED.values());
+	}
+
+	// --- round 4: the sites' states ---
+
+	/**
+	 * The state of {@code kind}'s site in {@code chunk} in the live world: undecided (nobody asked, or not kept), refused
+	 * (by its siting or for good), pending, deferred or built. A decision kept before round 4 (no class) is pending until
+	 * its start is made and visible all along ({@link #visible}), unless refused for good at load ({@link #refuseStale}).
+	 * Any thread.
+	 */
+	public static Sites.State state(String kind, ChunkPos chunk) {
+		Decision d = get(kind, chunk);
+		if (d == null) {
+			return Sites.State.UNDECIDED;
+		}
+		if (!d.made()) {
+			return Sites.State.REFUSED;
+		}
+		return STATES.getOrDefault(new Key(kind, chunk.pack()), Sites.State.PENDING);
+	}
+
+	/** {@link #state} of a decision. */
+	public static Sites.State state(Decision d) {
+		return d.made() ? STATES.getOrDefault(new Key(d.kind(), d.chunk().pack()), Sites.State.PENDING) : Sites.State.REFUSED;
+	}
+
+	/**
+	 * True if this made decision is a place the world shows (D-125, "A site's states"): built, or decided before round 4
+	 * (no class: made means there, as in round 3, D-133; unless {@link #refuseStale} refused it for good: ruling 7). Pending,
+	 * deferred and refused sites are not: {@code /locate},
+	 * the crumbs ({@link #around}, {@link #made}), {@code Remains.predicted} never see them. Any thread.
+	 */
+	public static boolean visible(Decision d) {
+		return d.made() && (d.size() == null ? state(d) != Sites.State.REFUSED : state(d) == Sites.State.BUILT);
+	}
+
+	/** True if a place stands (or will stand, round 3's) for {@code kind}'s site in {@code chunk}: {@link #visible}. Any thread. */
+	public static boolean exists(String kind, ChunkPos chunk) {
+		Decision d = get(kind, chunk);
+		return d != null && visible(d);
+	}
+
+	/**
+	 * Every deferred site of the live world (state 3: its start chunk generated before its hour; only an arrival builds it),
+	 * each with its decision: shape (start, box, sign, ...), {@link Decision#size} and {@link Decision#arrival}. In no
+	 * particular order (a new list). Any thread.
+	 */
+	public static List<Decision> deferred() {
+		List<Decision> out = new ArrayList<>();
+		STATES.forEach((key, state) -> {
+			if (state == Sites.State.DEFERRED) {
+				Decision d = get(key.kind(), ChunkPos.unpack(key.chunk()));
+				if (d != null && d.made()) {
+					out.add(d);
+				}
+			}
+		});
+		return out;
+	}
+
+	/**
+	 * An arrival built this deferred site (R4-1): built from now on (known through its start's piece as a worldgen one,
+	 * visible here). False (nothing changes) unless it is deferred. Any thread; kept at the next drain.
+	 */
+	public static boolean markBuilt(String kind, ChunkPos chunk) {
+		// Never handed over to takeBuilt: an arrival lays its own line, after this.
+		return move(kind, chunk, Sites.State.DEFERRED, Sites.State.BUILT);
+	}
+
+	/**
+	 * An arrival that wrote this site finished it (FIX-R4-III): built, from deferred as {@link #markBuilt}, or from refused
+	 * for good (a half-built place is always finished, whatever refused its site meanwhile). False unless it was one of the
+	 * two. Any thread; kept at the next drain.
+	 */
+	public static boolean markArrived(String kind, ChunkPos chunk) {
+		return markBuilt(kind, chunk) || move(kind, chunk, Sites.State.REFUSED, Sites.State.BUILT);
+	}
+
+	/**
+	 * This site will never be built (an arrival's permanent refusal, R4-1): refused for good from now on. False (nothing
+	 * changes) unless it is deferred or pending (a pending one's start chunk then gets no start). Still counts for the
+	 * spacing rule (its decision is made). Any thread; kept at the next drain.
+	 */
+	public static boolean refuseForGood(String kind, ChunkPos chunk) {
+		return move(kind, chunk, Sites.State.DEFERRED, Sites.State.REFUSED) || move(kind, chunk, Sites.State.PENDING, Sites.State.REFUSED);
+	}
+
+	private static boolean move(String kind, ChunkPos chunk, Sites.State from, Sites.State to) {
+		Decision d = get(kind, chunk);
+		if (d == null || !d.ruled()) {
+			return false;
+		}
+		Key key = new Key(kind, chunk.pack());
+		boolean moved = from == Sites.State.PENDING ? STATES.putIfAbsent(key, to) == null : STATES.replace(key, from, to);
+		if (moved) {
+			NEW_STATES.add(key);
+		}
+		return moved;
+	}
+
+	private static void setState(Decision d, Sites.State state) {
+		Key key = new Key(d.kind(), d.chunk().pack());
+		STATES.put(key, state);
+		NEW_STATES.add(key);
+	}
+
+	/**
+	 * Ruling 7 (after wave 1): a decision kept before round 4 (no class, D-133) whose chunk the live placements no longer
+	 * pick and whose start chunk never generated will never stand (vanilla never makes a start there): refused for good,
+	 * saved, so it is never {@link #visible} and never {@link #exists}. One kept before round 4 still picked (worldgen builds
+	 * it when its chunk generates) or whose start chunk generated (its start is there) stays as it was. Round 4's own
+	 * decisions are left alone. Server thread, after {@link #load} ({@link OldSites#refuse} gives the live world's answers);
+	 * returns how many were refused.
+	 *
+	 * @param picked    true if the live placements still pick the decision's chunk for its kind
+	 * @param generated true if the decision's start chunk has generated (its starts made)
+	 */
+	public static int refuseStale(java.util.function.Predicate<Decision> picked, java.util.function.Predicate<Decision> generated) {
+		int refused = 0;
+		for (Decision d : List.copyOf(BY_SEED.values())) {
+			if (!d.made() || d.size() != null || STATES.containsKey(new Key(d.kind(), d.chunk().pack())) || picked.test(d) || generated.test(d)) {
+				continue;
+			}
+			setState(d, Sites.State.REFUSED);
+			refused++;
+		}
+		return refused;
+	}
+
+	/**
+	 * Every made site of round 4 still pending (no state kept), a new list in no particular order. With {@link #settle}, for
+	 * {@link OldSites#settle} at load (FIX-R4-III, the review's item 4). Any thread.
+	 */
+	public static List<Decision> pendingSites() {
+		List<Decision> out = new ArrayList<>();
+		for (Decision d : BY_SEED.values()) {
+			if (d.ruled() && !STATES.containsKey(new Key(d.kind(), d.chunk().pack()))) {
+				out.add(d);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * A pending site whose start chunk is known to have generated, its state lost (a stop between the chunk's save and the
+	 * data's, or land generated while the layer was switched off, when worldgen decides nothing): {@code now} is what its
+	 * start chunk holds, {@link Sites.State#BUILT} if a start of its kind is on it (handed over to {@link #takeBuilt} as at
+	 * generation), else {@link Sites.State#DEFERRED} (or {@link Sites.State#REFUSED} for a class that may never arrive). Kept
+	 * only if it is still pending (false otherwise, or for any other {@code now}). Server thread, at load; kept at the next
+	 * drain.
+	 */
+	public static boolean settle(Decision d, Sites.State now) {
+		if (!d.ruled() || now != Sites.State.BUILT && now != Sites.State.DEFERRED && now != Sites.State.REFUSED) {
+			return false;
+		}
+		Key key = new Key(d.kind(), d.chunk().pack());
+		if (STATES.putIfAbsent(key, now) != null) {
+			return false;
+		}
+		NEW_STATES.add(key);
+		if (now == Sites.State.BUILT) {
+			BUILT.add(d);
+		}
+		return true;
+	}
+
+	/**
+	 * What a made site is when its start chunk generates now (the one moment a pending site's state is decided, "A site's
+	 * states"): its kept state if it has one; else, pending, built iff {@code snapshot} says it is due ({@link Snapshot#due}),
+	 * otherwise deferred or refused for good ({@link Sites#atGeneration}), kept (the first to set it wins). A decision
+	 * without a class, or under a snapshot without round 4's rules, is built; with no snapshot nothing is decided
+	 * (pending, no start). With {@code keep} false (not the live
+	 * world's decisions: {@link #keeps}) it is answered and forgotten. Any thread ({@link Sc2Structure#findGenerationPoint}
+	 * while its chunk generates; tests).
+	 */
+	public static Sites.State atGeneration(Decision d, @Nullable Snapshot snapshot, boolean keep) {
+		if (!d.made()) {
+			return Sites.State.REFUSED;
+		}
+		if (!d.ruled()) {
+			return state(d) == Sites.State.REFUSED ? Sites.State.REFUSED : Sites.State.BUILT;
+		}
+		if (snapshot == null) {
+			// No numbers (the server stopping): nothing is decided, no start.
+			return Sites.State.PENDING;
+		}
+		if (!snapshot.ruled()) {
+			return Sites.State.BUILT;
+		}
+		Sites.State now = Sites.atGeneration(snapshot.sites(), d.size(), d.arrival(), snapshot.clockOpen(), snapshot.hours());
+		if (!keep) {
+			return now;
+		}
+		Key key = new Key(d.kind(), d.chunk().pack());
+		Sites.State before = STATES.putIfAbsent(key, now);
+		if (before != null) {
+			return before;
+		}
+		NEW_STATES.add(key);
+		if (now == Sites.State.BUILT) {
+			BUILT.add(d);
+		}
+		return now;
+	}
+
+	/**
+	 * The sites worldgen built (made built when their start chunk generated, {@link #atGeneration}) since the last call,
+	 * oldest first: their crumb line may run into land generated while they were pending, which only the runtime laying
+	 * reaches. Handed from the worldgen threads to the server thread as {@link Recorder} hands places. Server thread.
+	 */
+	public static List<Decision> takeBuilt() {
+		List<Decision> out = new ArrayList<>();
+		for (Decision d = BUILT.poll(); d != null; d = BUILT.poll()) {
+			out.add(d);
+		}
+		return out;
+	}
+
+	// --- round 4: an arrival's advance (R4-1, D-130; the orchestrator's ruling 8) ---
+
+	/**
+	 * Advances a deferred site's arrival hour to {@code hour} (D-130: the arrivals' scheduler, when no due site is near a
+	 * travelled path for long, or for a world's first arrival): from now on it is due from {@code hour} ({@link #hour}).
+	 * Its decision is never rewritten (its {@link Decision#arrival} stays what it was decided with); the advanced hour is
+	 * kept beside it, saved under {@link Sc2Data}'s key {@code a}. Only ever earlier: false (nothing changes) unless the
+	 * site is deferred and {@code hour} is earlier than its hour now. Any thread; kept at the next drain.
+	 */
+	public static boolean advance(String kind, ChunkPos chunk, double hour) {
+		Decision d = get(kind, chunk);
+		if (d == null || !d.ruled() || state(d) != Sites.State.DEFERRED || !(hour < hour(d))) {
+			return false;
+		}
+		Key key = new Key(kind, chunk.pack());
+		ADVANCED.put(key, hour);
+		NEW_ADVANCES.add(key);
+		return true;
+	}
+
+	/** The played hour from which this site may be built: its advanced hour ({@link #advance}) if it has one, else its own. Any thread. */
+	public static double hour(Decision d) {
+		Double advanced = ADVANCED.get(new Key(d.kind(), d.chunk().pack()));
+		return advanced != null ? Math.min(advanced, d.arrival()) : d.arrival();
 	}
 
 	/** How many candidates are kept (made and refused). Any thread. */
@@ -480,14 +877,25 @@ public final class Decided {
 	// --- asking ahead (crumbs, locate, tests) ---
 
 	/**
-	 * Every place worldgen makes (or has made) in this level whose start chunk lies within {@code radius} blocks
-	 * (chunk-wise, a square) of ({@code x}, {@code z}), nearest first: every kit structure set's candidates there,
-	 * each decided as {@code ChunkGenerator.createStructures} would (the set's own placement check, its structures in
-	 * vanilla's weighted order). Decided in squares of {@value #REGION_CHUNKS} chunks, each kept once decided (while the
-	 * snapshot lets anything generate). The first asker pays the sitings (once per candidate per world); later asks are a
-	 * few map reads. Any thread; the overworld only (another level gets none).
+	 * Every place worldgen has made in this level whose start chunk lies within {@code radius} blocks (chunk-wise, a
+	 * square) of ({@code x}, {@code z}), nearest first: every kit structure set's candidates there, each decided as
+	 * {@code ChunkGenerator.createStructures} would (the set's own placement check, its structures in vanilla's weighted
+	 * order), and of those the {@link #visible} ones (round 4: built, or kept before the round; a pending or deferred site
+	 * is no place yet). Decided in squares of {@value #REGION_CHUNKS} chunks, each kept once decided (while the snapshot
+	 * lets anything generate). The first asker pays the sitings (once per candidate per world); later asks are a few map
+	 * reads. Any thread; the overworld only (another level gets none).
 	 */
 	public static List<Decision> around(ServerLevel level, int x, int z, int radius) {
+		List<Decision> out = new ArrayList<>(aroundAll(level, x, z, radius));
+		out.removeIf(d -> !visible(d));
+		return out;
+	}
+
+	/**
+	 * {@link #around} with every made site whatever its state (pending and deferred ones too: what the spacing rule and a
+	 * line's clearance count). A new list. Any thread; the overworld only.
+	 */
+	public static List<Decision> aroundAll(ServerLevel level, int x, int z, int radius) {
 		if (level.dimension() != Level.OVERWORLD) {
 			return List.of();
 		}
@@ -549,10 +957,11 @@ public final class Decided {
 	}
 
 	/**
-	 * Every place worldgen makes (or has made) in this level whose start chunk lies in this rectangle of chunks (inclusive),
-	 * decided as {@link #around} decides its regions but only these candidates, and not kept as a region (each candidate's
-	 * own decision is kept, through its start's path, so a second ask is a few map reads): for a narrow strip that would
-	 * cost whole regions (FIX-R3-E: the line keeps clear of the places along its half-axis). Any thread; the overworld only.
+	 * Every made site in this level whose start chunk lies in this rectangle of chunks (inclusive), whatever its state
+	 * (round 4: pending and deferred ones too, as the spacing rule counts them), decided as {@link #around} decides its
+	 * regions but only these candidates, and not kept as a region (each candidate's own decision is kept, through its
+	 * start's path, so a second ask is a few map reads): for a narrow strip that would cost whole regions (FIX-R3-E: the
+	 * line keeps clear of the places along its half-axis). Any thread; the overworld only.
 	 */
 	public static List<Decision> within(ServerLevel level, int c0x, int c0z, int c1x, int c1z) {
 		if (level.dimension() != Level.OVERWORLD) {

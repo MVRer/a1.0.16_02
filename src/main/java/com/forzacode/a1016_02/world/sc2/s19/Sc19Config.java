@@ -12,15 +12,18 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class Sc19Config implements ModConfig.Versioned, Sc2Kind.Gates {
 	public static final String SECTION = "sc19";
-	public static final int CURRENT = 2;
+	public static final int CURRENT = 4;
 
 	public int version = 0;
 	/** The lowest stage whose new land may hold it (0: from the world's creation, D-108). */
 	@SerializedName("a")
 	public int fromStage = 0;
-	/** A segment begins at least this far from the origin along its half-axis (blocks). */
+	/**
+	 * A segment begins at least this far from the origin along its half-axis (blocks; version 3: the large class's 1 800,
+	 * D-128; version 4: 2 048, so a segment keeps the class's distance from a spawn off the origin and all four stand).
+	 */
 	@SerializedName("b")
-	public int startMin = 512;
+	public int startMin = 2048;
 	/** ... and up to this much farther (a hash of the world's seed, blocks). */
 	@SerializedName("c")
 	public int startSpread = 256;
@@ -64,6 +67,14 @@ public final class Sc19Config implements ModConfig.Versioned, Sc2Kind.Gates {
 			startMin = ModConfig.Upgrades.keepOrNew(startMin, 1024, d.startMin);
 			lengthMin = ModConfig.Upgrades.keepOrNew(lengthMin, 256, d.lengthMin);
 			lengthMax = ModConfig.Upgrades.keepOrNew(lengthMax, 768, d.lengthMax);
+		}
+		if (version >= 1 && version < 3) {
+			// 2 to 3 (round 4, D-128): the line is of the large class, where still version 2's.
+			startMin = ModConfig.Upgrades.keepOrNew(startMin, 512, 1800);
+		}
+		if (version >= 1 && version < 4) {
+			// 3 to 4 (round 4 after wave 1): from 2 048, where still version 3's.
+			startMin = ModConfig.Upgrades.keepOrNew(startMin, 1800, new Sc19Config().startMin);
 		}
 		version = CURRENT;
 		return true;

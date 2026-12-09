@@ -27,6 +27,14 @@ public final class S17 {
 	private S17() {
 	}
 
+	/**
+	 * The size class of an archive made with this shape version (docs/SELF_CREATED_2_R4.md, D-128): the notch form (before
+	 * version 3) small, the well's medium. A new one is made with the current version: medium.
+	 */
+	public static com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass(int version) {
+		return ArchiveShape.sizeClass(version);
+	}
+
 	/** Called once from its workstream's second-wave init. */
 	public static void init() {
 		Sc2Kind.register(KIND);

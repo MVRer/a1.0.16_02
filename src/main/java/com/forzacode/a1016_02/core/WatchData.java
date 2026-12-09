@@ -79,6 +79,32 @@ final class WatchData extends SavedData {
 			}
 		}
 
+		/**
+		 * True if any stored position lies inside this box (inclusive), read through the per-chunk index over the box's
+		 * chunks only (one map read a chunk, then that chunk's entries).
+		 */
+		boolean anyIn(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+			for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+				for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+					LongOpenHashSet set = byChunk.get(ChunkPos.pack(cx, cz));
+					if (set == null) {
+						continue;
+					}
+					var it = set.iterator();
+					while (it.hasNext()) {
+						long packed = it.nextLong();
+						int x = BlockPos.getX(packed);
+						int y = BlockPos.getY(packed);
+						int z = BlockPos.getZ(packed);
+						if (x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
 		long[] toArray() {
 			return order.toLongArray();
 		}

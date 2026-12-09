@@ -17,8 +17,8 @@ import net.minecraft.server.level.ServerPlayer;
 /**
  * {@code /a1016 sc 32} (op level 2, through the shared {@code /a1016} root), answering only the op who ran it: the
  * nearest line built in this world (its place's kind number, how far its nearest crumb is, how many of its crumbs are
- * built and how many the op has seen), the world's count, and what the two rules did last; {@code sc 32 a} runs the two
- * rules' checks now (their conditions kept).
+ * built and how many the op has seen), the world's count, what the two rules did last and how many lines are being laid
+ * at runtime ({@link CrumbLaying}); {@code sc 32 a} runs the two rules' checks now (their conditions kept).
  */
 final class CrumbCommands {
 	private CrumbCommands() {
@@ -60,7 +60,8 @@ final class CrumbCommands {
 		}
 		say(ctx, String.format(Locale.ROOT, "32: nearest line to %s, its nearest point %.0f off (%d %d %d), %d built, %d seen by you; %d in the world", kind,
 				Math.sqrt(bestD), best.at().getX(), best.at().getY(), best.at().getZ(), built, seen, data.size()));
-		say(ctx, "32: " + CrumbRules.LIVE.last() + (player == null ? "" : "; " + CrumbRules.LIVE.watching(player.getUUID())));
+		say(ctx, "32: " + CrumbRules.LIVE.last() + (player == null ? "" : "; " + CrumbRules.LIVE.watching(player.getUUID())) + "; " + data.layingKeys().size()
+				+ " being laid");
 		return 1;
 	}
 

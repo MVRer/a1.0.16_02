@@ -14,6 +14,8 @@ import com.forzacode.a1016_02.world.sc2.kit.Decided;
 import com.forzacode.a1016_02.world.sc2.kit.Draw;
 import com.forzacode.a1016_02.world.sc2.kit.Plans;
 import com.forzacode.a1016_02.world.sc2.kit.Recorder;
+import com.forzacode.a1016_02.world.sc2.kit.Sites;
+import com.forzacode.a1016_02.world.sc2.kit.SizeClass;
 import com.forzacode.a1016_02.world.sc2.kit.Snapshot;
 import com.forzacode.a1016_02.world.sc2.kit.Start;
 import com.forzacode.a1016_02.world.sc2.kit.Terrains;
@@ -55,6 +57,14 @@ import org.jspecify.annotations.Nullable;
  * it ends short of the first one in its way, so it never runs through an archive, a pyramid, a hollow or a floor; the
  * places are asked of {@code Decided} once a world, and the line, like every place, builds nothing before the world
  * spawn is known (D-108).
+ *
+ * <p>Round 4 (docs/SELF_CREATED_2_R4.md): each segment is a large site ({@link SizeClass#LARGE}) decided once, at the first
+ * chunk that would build it (or its marker's chunk being made, {@link LineMarker}): it stands ever after if its box keeps
+ * the class's distance from the spawn and the origin and the clock is open (2.0 played hours and Traces; no hour of its
+ * own since FIX-R4-III: the review's item 11, a large site's hour, from 8, refused nearly every segment for good, since a
+ * segment is decided at the first chunk that touches it); otherwise it is refused for good (a line never arrives later:
+ * no wall is half built) ({@link #standing}). Its segments begin at least {@code sc19 b} (2 048) from the origin along
+ * their half-axis. A segment fixed before round 4 stands (D-133).
  */
 public record LineFeature() implements Feature {
 	public static final MapCodec<LineFeature> CODEC = MapCodec.unit(LineFeature::new);
@@ -110,11 +120,31 @@ public record LineFeature() implements Feature {
 	}
 
 	/**
-	 * The segments of this level for this snapshot (none if it refuses): each one fixed in this world ({@link Plans}) as it
-	 * was fixed, the others as the config lays them out now, kept clear of the places worldgen decides along them
-	 * ({@link LinePlan#clear}; the live world's, {@link #places(Snapshot)}): a half-axis with no stretch left has none.
+	 * The segments that stand in this level for this snapshot (none if it refuses): {@link #planned}, of them (round 4)
+	 * only those decided as standing ({@link #standing}, nothing decided here): a segment not decided yet or refused for
+	 * good is no place (its crumbs, its {@code /locate}). Without round 4's rules every planned one.
 	 */
 	public static List<LinePlan.Segment> segments(@Nullable Snapshot snapshot, int minY, int maxY) {
+		List<LinePlan.Segment> planned = planned(snapshot, minY, maxY);
+		if (snapshot == null || !snapshot.ruled() || planned.isEmpty()) {
+			return planned;
+		}
+		List<LinePlan.Segment> out = new ArrayList<>(planned.size());
+		for (LinePlan.Segment s : planned) {
+			if (standing(snapshot, s, false)) {
+				out.add(s);
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * The segments of this level for this snapshot (none if it refuses), whether they stand or not: each one fixed in this
+	 * world ({@link Plans}) as it was fixed, the others as the config lays them out now, kept clear of the places worldgen
+	 * decides along them ({@link LinePlan#clear}; the live world's, {@link #places(Snapshot)}): a half-axis with no stretch
+	 * left has none.
+	 */
+	public static List<LinePlan.Segment> planned(@Nullable Snapshot snapshot, int minY, int maxY) {
 		if (refusal(snapshot) != null) {
 			return List.of();
 		}
@@ -253,6 +283,7 @@ public record LineFeature() implements Feature {
 	/** Tests: this world's segments laid out from the config again (forgotten here, not in the world's data). */
 	public static void forgetFixed(Snapshot snapshot) {
 		Plans.forget(planPrefix(snapshot.seed(), snapshot.salt()));
+		Plans.forget(S19.ID + "g/" + snapshot.seed() + "/" + snapshot.salt() + "/");
 	}
 
 	/**
@@ -268,6 +299,10 @@ public record LineFeature() implements Feature {
 		int written = 0;
 		Terrain terrain = null;
 		for (LinePlan.Segment planned : segments) {
+			// Round 4: decided once, at the first chunk that would build it; refused for good, it never builds.
+			if (!standing(snapshot, planned, true)) {
+				continue;
+			}
 			// Fixed for this world the first time it builds anything (R12-2): a later config never moves it.
 			Plan plan = fix(snapshot.seed(), snapshot.salt(), planned);
 			LinePlan.Segment segment = plan.segment();
@@ -299,6 +334,53 @@ public record LineFeature() implements Feature {
 			offer(level, segment, shape);
 		}
 		return written;
+	}
+
+	/** The key a world's (its seed and worldgen salt) decision of one arm's segment is fixed under (round 4). */
+	public static String standingKey(long seed, long salt, LinePlan.Arm arm) {
+		return S19.ID + "g/" + seed + "/" + salt + "/" + arm.name();
+	}
+
+	/**
+	 * True if this segment stands in this world (round 4, a large site): its decision fixed once in {@link Plans} (under
+	 * {@link #standingKey}), the first time a chunk would build it or its marker's chunk is made ({@code deciding}): it
+	 * stands iff its box keeps the large class's distance from the spawn and the origin and the clock is open (no hour of
+	 * its own: FIX-R4-III); refused for good otherwise (the line never arrives later). Not decided yet and not {@code deciding}
+	 * (a {@code /locate}, a test asking): false. A segment fixed before round 4 stands (D-133); without round 4's rules
+	 * ({@link Snapshot#ruled}) every segment stands and nothing is fixed. Any thread.
+	 */
+	public static boolean standing(Snapshot snapshot, LinePlan.Segment segment, boolean deciding) {
+		if (!snapshot.ruled()) {
+			return true;
+		}
+		String key = standingKey(snapshot.seed(), snapshot.salt(), segment.arm());
+		CompoundTag decided = Plans.fixed(key);
+		if (decided != null) {
+			return decided.getBooleanOr("b", false);
+		}
+		if (fixed(snapshot.seed(), snapshot.salt(), segment.arm()) != null) {
+			return true;
+		}
+		if (!deciding) {
+			return false;
+		}
+		CompoundTag now = new CompoundTag();
+		now.putBoolean("b", stands(snapshot, segment));
+		return Plans.fix(key, now).getBooleanOr("b", false);
+	}
+
+	/**
+	 * True if a segment decided now stands: far enough for its class (from the spawn and the origin) and the clock open. No
+	 * hour of its own (FIX-R4-III, the review's item 11: R4-0 gave each segment a large site's hour, 8 at the earliest, and
+	 * as a segment is decided at the first chunk that touches it nearly all were refused for good).
+	 */
+	public static boolean stands(Snapshot snapshot, LinePlan.Segment segment) {
+		return farEnough(snapshot.sites(), segment.box(), snapshot.spawn()) && snapshot.clockOpen();
+	}
+
+	/** True if a segment's box keeps the large class's distance from the spawn and the origin (F2 and F5 count by it too). */
+	public static boolean farEnough(com.forzacode.a1016_02.world.sc2.kit.Sc34Config sites, BoundingBox box, BlockPos spawn) {
+		return LineShape.SIZE_CLASS.within(Sites.largest(sites, Sites.distance(box, spawn)));
 	}
 
 	/** True if the segment touches this chunk or one of its eight neighbours. */

@@ -11,26 +11,44 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Feature 32's lines (docs/SELF_CREATED_2_R3.md, "32", "Lines"): where they run and where each crumb stands before its
- * footing is looked for. Pure geometry, any thread: from a place's sign point, line A toward the world spawn and lines B
- * and C at plus and minus 100 to 140 degrees from it (a hash of the place's seed); from each of 19's cuts, one line on
- * each side of the wall. A line stops {@value #STOP_MARGIN} short of another place's box and where it first comes
- * within {@code b} of the world spawn, is cut where its own crumbs could no longer be followed over the land (the
- * {@link Model}: a gap past twice its tier's spacing plus 16), and is dropped under {@value #MIN_LENGTH}. Crumbs stand
- * every {@code d} from {@value #FIRST} to {@code g} (near), every {@code e} to {@code h} (mid, dead straight), then every
- * {@code f} give or take {@value #FAR_WOBBLE}, up to {@value #FAR_ACROSS} to either side (far). A crumb inside its own
- * place's box is left out (the place stands there).
+ * Feature 32's lines: where they run and where each crumb stands before its footing is looked for. Pure geometry, any
+ * thread.
+ * <p>
+ * <b>New lines</b> (layout version {@value #SPARSE}: docs/SELF_CREATED_2_R4.md, "Crumbs v2", D-131): at most one a
+ * place, for a share of the places (a hash of the place's seed, config {@code o}), from the place's sign point toward the
+ * world spawn; 19 gets none. It stops {@value #STOP_MARGIN} short of another place's box and where it first comes within
+ * {@code b} of the world spawn, at {@code c} from the sign at most, is cut where its crumbs could no longer be followed
+ * over the land (the {@link Model}), and is dropped with fewer than {@value #MIN_CRUMBS} crumbs. Its crumbs are the far
+ * tier's things only: the first past {@code r} (plus the footing's room), the next ones {@code d} to {@code f} apart
+ * along the line (most often {@code e}, a hash; the footing's room kept inside those bounds), each up to {@code p} to
+ * one side of it; a light on at most one in {@code q} (never two running).
+ * <p>
+ * <b>Round 3's lines</b> (versions 1 and 2, docs/SELF_CREATED_2_R3.md, "32", "Lines") are no longer laid out, but a line
+ * fixed in a world with one of them is finished as begun (D-117): near crumbs every {@code d} from {@value #FIRST} to
+ * {@code g}, mid every {@code e} to {@code h} (both dead straight), then far ones every {@code f} give or take
+ * {@value #FAR_WOBBLE}, up to {@value #FAR_ACROSS} to either side, all by the numbers fixed with the line. A crumb inside
+ * its own place's box is left out (the place stands there).
  */
 public final class CrumbLines {
 	/**
-	 * The layout's and the shapes' version (R12-2): a fixed line keeps the one it was fixed with. 2 (FIX-R3-C, R3A-7):
-	 * each crumb takes the highest footing among its shifts ({@link CrumbFooting#RISES_FROM}), a far one along up to
-	 * {@value CrumbFooting#FAR_SHIFT}, and every second mid crumb is crowned.
+	 * The layout's and the shapes' version new lines take (R12-2): a fixed line keeps the one it was fixed with. 2 (FIX-R3-C,
+	 * R3A-7): each crumb takes the highest footing among its shifts ({@link CrumbFooting#RISES_FROM}), a far one along up to
+	 * {@value CrumbFooting#FAR_SHIFT}, and every second mid crumb is crowned. 3 ({@link #SPARSE}): round 4's quiet line.
 	 */
-	public static final int VERSION = 2;
-	/** The first crumb's distance from the sign (under it the place's own sign shows). */
+	public static final int VERSION = 3;
+	/**
+	 * From this version (R4-C; what docs/SELF_CREATED_2_R4.md calls "line version 2", round 3's two being 1 and 2 here):
+	 * one line, the far things alone, {@code d} to {@code f} apart, no glowstone, no dead ground, no canopy cut, no pillar
+	 * in water, the first footing that holds within {@value CrumbFooting#SHIFT} along.
+	 */
+	public static final int SPARSE = 3;
+	/** Version 3: the first crumb stands up to this much past {@code r} plus the footing's room (a hash). */
+	public static final int FIRST_JITTER = 16;
+	/** Version 3: a line with fewer crumbs than this is dropped (one odd block leads nowhere). */
+	public static final int MIN_CRUMBS = 2;
+	/** Round 3: the first crumb's distance from the sign (under it the place's own sign shows). */
 	public static final int FIRST = 64;
-	/** A line shorter than this is dropped. */
+	/** Round 3: a line shorter than this was dropped. */
 	public static final int MIN_LENGTH = 128;
 	/** A far crumb's spacing varies this much either way. */
 	public static final int FAR_WOBBLE = 8;
@@ -48,6 +66,11 @@ public final class CrumbLines {
 	public static final int WALL_LINE = 512;
 
 	private CrumbLines() {
+	}
+
+	/** Round 3's tiers as it shipped them (near to, mid to, near, mid and far spacing): its exhibits and tests. */
+	public static int[] round3Tiers() {
+		return new int[] {192, 384, 16, 24, 32};
 	}
 
 	public enum Tier {
@@ -80,7 +103,8 @@ public final class CrumbLines {
 	 * @param version the layout's version it was laid out with
 	 * @param seed    its own seed (far crumbs' wobble, the lights)
 	 * @param own     its place's box, flat (min x, min z, max x, max z)
-	 * @param tiers   near to, mid to, near spacing, mid spacing, far spacing
+	 * @param tiers   versions 1 and 2: near to, mid to, near spacing, mid spacing, far spacing; version 3: start at, least,
+	 *                most often and greatest spacing, across, a light in so many ({@link #sparseTiers})
 	 */
 	public record Line(String key, String kind, int x, int z, double angle, int length, int version, long seed, int[] own, int[] tiers) {
 		public double ux() {
@@ -96,6 +120,11 @@ public final class CrumbLines {
 			return Direction.getApproximateNearest(-ux(), 0, -uz());
 		}
 
+		/** True for a line of the quiet layout (version {@value #SPARSE} on). */
+		public boolean sparse() {
+			return version >= SPARSE;
+		}
+
 		public int nearTo() {
 			return tiers[0];
 		}
@@ -104,8 +133,11 @@ public final class CrumbLines {
 			return tiers[1];
 		}
 
-		/** The spacing of a tier. */
+		/** The spacing of a tier (version 3: the spacing most often met, whatever the tier). */
 		public int spacing(Tier tier) {
+			if (sparse()) {
+				return tiers[2];
+			}
 			return switch (tier) {
 				case NEAR -> tiers[2];
 				case MID -> tiers[3];
@@ -113,9 +145,34 @@ public final class CrumbLines {
 			};
 		}
 
-		/** The longest gap one may meet following it in this tier (twice the spacing plus 16: T5). */
+		/** The longest gap one may meet following it in this tier (twice the spacing plus 16: T5; version 3: twice its greatest planned gap plus 16). */
 		public int maxGap(Tier tier) {
-			return 2 * spacing(tier) + 16;
+			return sparse() ? 2 * gapHi() + 16 : 2 * spacing(tier) + 16;
+		}
+
+		/** Version 3: the nearest the sign its first crumb is planned (its start plus the footing's room). */
+		public int firstFrom() {
+			return tiers[0] + CrumbFooting.SHIFT;
+		}
+
+		/** Version 3: the least planned gap (the least spacing plus the footing's room either side). */
+		public int gapLo() {
+			return tiers[1] + 2 * CrumbFooting.SHIFT;
+		}
+
+		/** Version 3: the greatest planned gap (the greatest spacing less the footing's room either side). */
+		public int gapHi() {
+			return Math.max(gapLo(), tiers[3] - 2 * CrumbFooting.SHIFT);
+		}
+
+		/** Version 3: how far to either side a crumb is planned (versions 1 and 2: the far tier's). */
+		public int across() {
+			return sparse() ? tiers[4] : FAR_ACROSS;
+		}
+
+		/** Version 3: the gap after its crumb {@code k}, in {@link #gapLo} to {@link #gapHi}, most often the mid spacing (a hash). */
+		public int gap(long salt) {
+			return triangular(gapLo(), tiers[2], gapHi(), mix(seed, salt));
 		}
 
 		/** True if (x, z) lies within {@code margin} of its place's box, flat. */
@@ -125,6 +182,42 @@ public final class CrumbLines {
 
 		/** Its crumbs before footing, nearest the place first (those in its own box left out). */
 		public List<Spot> spots() {
+			return sparse() ? sparseSpots() : tieredSpots();
+		}
+
+		/** Version 3: from {@link #firstFrom} (and a hash), a {@link #gap} at a time, up to {@link #across} aside; the lights. */
+		private List<Spot> sparseSpots() {
+			double ux = ux();
+			double uz = uz();
+			int aside = across();
+			int every = Math.max(2, tiers[5]);
+			List<int[]> planned = new ArrayList<>();
+			int d = firstFrom() + (int) Math.floorMod(mix(seed, 0xF125L), FIRST_JITTER + 1);
+			for (int k = 0; d <= length; k++) {
+				long h = mix(seed, 31L * k + 7);
+				int across = (int) Math.floorMod(h >>> 20, 2 * aside + 1) - aside;
+				int px = (int) Math.floor(x + 0.5 + ux * d - uz * across);
+				int pz = (int) Math.floor(z + 0.5 + uz * d + ux * across);
+				if (!inOwn(px, pz, OWN_MARGIN)) {
+					planned.add(new int[] {k, d, across, px, pz});
+				}
+				d += gap(0x6A90L + k);
+			}
+			// A light on one in {@code every} of them, never two running: floor(n / every), {@code every} apart from a hashed start.
+			int n = planned.size();
+			int lights = n / every;
+			int phase = lights == 0 ? 0 : (int) Math.floorMod(mix(seed, 0x7A3L), n - (lights - 1) * every);
+			List<Spot> out = new ArrayList<>(n);
+			for (int i = 0; i < n; i++) {
+				int[] p = planned.get(i);
+				boolean lamp = lights > 0 && i >= phase && (i - phase) % every == 0 && (i - phase) / every < lights;
+				out.add(new Spot(this, p[0], Tier.FAR, i, p[1], p[2], p[3], p[4], lamp));
+			}
+			return out;
+		}
+
+		/** Versions 1 and 2: the near, mid and far tiers. */
+		private List<Spot> tieredSpots() {
 			List<Spot> out = new ArrayList<>();
 			double ux = ux();
 			double uz = uz();
@@ -157,7 +250,7 @@ public final class CrumbLines {
 			int px = (int) Math.floor(x + 0.5 + ux * d - uz * across);
 			int pz = (int) Math.floor(z + 0.5 + uz * d + ux * across);
 			if (!inOwn(px, pz, OWN_MARGIN)) {
-				out.add(new Spot(this, index, tier, k, d, across, px, pz));
+				out.add(new Spot(this, index, tier, k, d, across, px, pz, false));
 			}
 		}
 
@@ -165,10 +258,12 @@ public final class CrumbLines {
 		public boolean reaches(ChunkPos chunk, int margin) {
 			double ux = ux();
 			double uz = uz();
-			double x0 = x + ux * FIRST;
-			double z0 = z + uz * FIRST;
-			double x1 = x + ux * (length + FAR_WOBBLE);
-			double z1 = z + uz * (length + FAR_WOBBLE);
+			int first = sparse() ? tiers[0] : FIRST;
+			int past = sparse() ? CrumbFooting.SHIFT : FAR_WOBBLE;
+			double x0 = x + ux * first;
+			double z0 = z + uz * first;
+			double x1 = x + ux * (length + past);
+			double z1 = z + uz * (length + past);
 			double cx = chunk.getMinBlockX() + 7.5;
 			double cz = chunk.getMinBlockZ() + 7.5;
 			double dx = x1 - x0;
@@ -177,7 +272,8 @@ public final class CrumbLines {
 			double t = len2 == 0 ? 0 : Math.clamp(((cx - x0) * dx + (cz - z0) * dz) / len2, 0, 1);
 			double ex = x0 + t * dx - cx;
 			double ez = z0 + t * dz - cz;
-			double r = 11.4 + margin;
+			// A quiet line's crumbs stand farther aside than round 3's far ones (and the footing's fit one more).
+			double r = 11.4 + margin + Math.max(0, across() + 2 - FAR_ACROSS);
 			return ex * ex + ez * ez <= r * r;
 		}
 
@@ -198,11 +294,14 @@ public final class CrumbLines {
 		public static @Nullable Line fromTag(String key, CompoundTag tag) {
 			int[] own = tag.getIntArray("o").orElse(new int[0]);
 			int[] tiers = tag.getIntArray("t").orElse(new int[0]);
-			if (own.length != 4 || tiers.length != 5 || tiers[2] <= 0 || tiers[3] <= 0 || tiers[4] <= 0) {
+			int version = tag.getIntOr("v", 1);
+			boolean ok = version >= SPARSE ? tiers.length == 6 && tiers[1] > 0 && tiers[3] >= tiers[1] && tiers[4] >= 0 && tiers[5] >= 2
+					: tiers.length == 5 && tiers[2] > 0 && tiers[3] > 0 && tiers[4] > 0;
+			if (own.length != 4 || !ok) {
 				return null;
 			}
 			return new Line(key, tag.getStringOr("k", ""), tag.getIntOr("x", 0), tag.getIntOr("z", 0), tag.getDoubleOr("a", 0), tag.getIntOr("l", 0),
-					tag.getIntOr("v", 1), tag.getLongOr("s", 0L), own, tiers);
+					version, tag.getLongOr("s", 0L), own, tiers);
 		}
 
 		@Override
@@ -221,16 +320,17 @@ public final class CrumbLines {
 	 * One crumb before its footing.
 	 *
 	 * @param index  its number along its line (0 nearest the place)
-	 * @param k      its number within its tier
+	 * @param k      its number within its tier (version 3: among the line's crumbs)
 	 * @param d      its distance from the sign along the line
 	 * @param across how far to one side it stands (far only)
 	 * @param x      where it would stand
 	 * @param z      where it would stand
+	 * @param lamp   version 3: the one in so many with a light
 	 */
-	public record Spot(Line line, int index, Tier tier, int k, int d, int across, int x, int z) {
-		/** A far crumb with its light at night (every other one). */
+	public record Spot(Line line, int index, Tier tier, int k, int d, int across, int x, int z, boolean lamp) {
+		/** A far crumb with its light at night (every other one; version 3: {@link #lamp}). */
 		public boolean lit() {
-			return tier == Tier.FAR && k % 2 == 0;
+			return line.sparse() ? lamp : tier == Tier.FAR && k % 2 == 0;
 		}
 
 		/** A mid crumb crowned with glowstone (every third one, the first included; version 2: every second one). */
@@ -269,46 +369,65 @@ public final class CrumbLines {
 	}
 
 	/**
-	 * The lines of one place: A, B and C (or 19's two), each stopped and cut as the class says, those under
-	 * {@value #MIN_LENGTH} dropped. {@code others} are every other place's box near it (its own is left out by the
-	 * caller), {@code model} null to skip the cut over the land.
+	 * The line of one place (version {@value #SPARSE}): none for 19 ({@code From#fixed}), with {@code a} at 0, or for a
+	 * place the share {@code o} leaves out; else line A toward the world spawn, stopped and cut as the class says, dropped
+	 * with fewer than {@value #MIN_CRUMBS} crumbs. {@code others} are every other place's box near it (its own is left out
+	 * by the caller), {@code model} null to skip the cut over the land.
 	 */
 	public static List<Line> plan(From from, List<Box> others, int spawnX, int spawnZ, Sc32Config c, long worldSeed, long salt,
 			@Nullable Model model) {
-		double[] bearings;
-		if (from.fixed() != null) {
-			bearings = from.fixed();
-		} else {
-			double a = Math.atan2(spawnZ - from.z(), spawnX - from.x());
-			double turn = Math.toRadians(100 + Math.floorMod(mix(from.seed(), 0x32B), 41));
-			bearings = new double[] {a, a + turn, a - turn};
+		if (from.fixed() != null || c.linesPerPlace <= 0 || !chosen(from.seed(), c.lineShare)) {
+			return List.of();
 		}
-		int count = from.fixed() != null ? bearings.length : Math.clamp(c.linesPerPlace, 0, 3);
-		int max = from.fixed() != null ? WALL_LINE : c.lineMax;
+		double angle = Math.atan2(spawnZ - from.z(), spawnX - from.x());
 		int[] own = {from.own().minX(), from.own().minZ(), from.own().maxX(), from.own().maxZ()};
-		int[] tiers = {c.nearTo, c.midTo, Math.max(4, c.nearSpacing), Math.max(4, c.midSpacing), Math.max(8, c.farSpacing)};
-		List<Line> out = new ArrayList<>(count);
-		for (int i = 0; i < count; i++) {
-			double angle = bearings[i];
-			int length = stop(from, angle, max, others, spawnX, spawnZ, c.spawnClear);
-			Line line = new Line(key(worldSeed, salt, from.id(), (char) ('A' + i)), from.kind(), from.x(), from.z(), angle, length, VERSION,
-					mix(from.seed(), 0x5EED + i), own, tiers);
-			if (model != null) {
-				line = cut(line, model);
-			}
-			if (line.length() >= MIN_LENGTH) {
-				out.add(line);
-			}
+		int[] tiers = sparseTiers(c);
+		int length = stop(from, angle, Math.max(0, c.lineMax), others, spawnX, spawnZ, c.spawnClear, CrumbFooting.SHIFT, CrumbFooting.SHIFT + tiers[4]);
+		Line line = new Line(key(worldSeed, salt, from.id(), 'A'), from.kind(), from.x(), from.z(), angle, length, VERSION, mix(from.seed(), 0x5EED),
+				own, tiers);
+		if (model != null) {
+			line = cut(line, model);
 		}
-		return out;
+		return line.spots().size() >= MIN_CRUMBS ? List.of(line) : List.of();
 	}
 
-	/** How far a line runs before it meets another place's box or comes near the spawn (blocks, at most {@code max}). */
-	static int stop(From from, double angle, int max, List<Box> others, int spawnX, int spawnZ, int spawnClear) {
+	/** True if the place with this seed is among the share {@code share} (0 to 1) that have a line. */
+	public static boolean chosen(long placeSeed, double share) {
+		return Math.floorMod(mix(placeSeed, 0x0517L), 1_000_000L) < Math.round(Math.clamp(share, 0.0, 1.0) * 1_000_000L);
+	}
+
+	/** Version 3's numbers from the config, made sound: start at, least, most often, greatest spacing, across, a light in so many. */
+	public static int[] sparseTiers(Sc32Config c) {
+		int lo = Math.max(16, c.minSpacing);
+		int hi = Math.max(lo, c.maxSpacing);
+		return new int[] {Math.max(16, c.startAt), lo, Math.clamp(c.midSpacing, lo, hi), hi, Math.clamp(c.across, 0, 48), Math.max(2, c.torchEvery)};
+	}
+
+	/**
+	 * An integer from {@code lo} to {@code hi}, most often {@code mode} (a triangular share of a hash): spacings vary
+	 * without bunching at the ends.
+	 */
+	static int triangular(int lo, int mode, int hi, long hash) {
+		if (hi <= lo) {
+			return lo;
+		}
+		int m = Math.clamp(mode, lo, hi);
+		double u = ((hash >>> 11) & ((1L << 53) - 1)) / (double) (1L << 53);
+		double span = hi - lo;
+		double f = (m - lo) / span;
+		double v = u < f ? lo + Math.sqrt(u * span * (m - lo)) : hi - Math.sqrt((1 - u) * span * (hi - m));
+		return Math.clamp((int) Math.round(v), lo, hi);
+	}
+
+	/**
+	 * How far a line runs before it meets another place's box or comes near the spawn (blocks, at most {@code max}):
+	 * walked {@code past} beyond its end, stopped {@code aside} short of what it meets (its crumbs' room along and across).
+	 */
+	static int stop(From from, double angle, int max, List<Box> others, int spawnX, int spawnZ, int spawnClear, int past, int aside) {
 		double ux = Math.cos(angle);
 		double uz = Math.sin(angle);
 		double clear2 = (double) spawnClear * spawnClear;
-		for (int d = 0; d <= max + FAR_WOBBLE; d += STEP) {
+		for (int d = 0; d <= max + past; d += STEP) {
 			double px = from.x() + 0.5 + ux * d;
 			double pz = from.z() + 0.5 + uz * d;
 			double sx = px - spawnX;
@@ -318,7 +437,7 @@ public final class CrumbLines {
 				stop = others.get(i).contains(px, pz, STOP_MARGIN);
 			}
 			if (stop) {
-				return Math.min(max, d - STEP - FAR_WOBBLE - FAR_ACROSS);
+				return Math.max(0, Math.min(max, d - STEP - aside));
 			}
 		}
 		return max;
@@ -326,18 +445,19 @@ public final class CrumbLines {
 
 	/**
 	 * The line cut where it could no longer be followed over the land: walking out from the sign (its own box counting as
-	 * the place), at the first crumb that finds footing more than its tier's longest gap past the last one that did (the
-	 * first may be {@value #FIRST} plus the near tier's longest gap from the sign), the line ends at the last one.
+	 * the place), at the first crumb that finds footing more than its longest gap past the last one that did (the first
+	 * may be its first crumb's farthest plan plus that gap from the sign), the line ends at the last one.
 	 */
 	public static Line cut(Line line, Model model) {
+		int first = line.sparse() ? line.firstFrom() + FIRST_JITTER : FIRST;
 		int last = 0;
 		boolean any = false;
 		for (Spot s : line.spots()) {
 			if (!model.allows(s)) {
 				continue;
 			}
-			int allowed = any ? line.maxGap(s.tier()) : FIRST + line.maxGap(Tier.NEAR);
-			if (s.d() - (any ? last : lastOwn(line, s)) > allowed) {
+			int allowed = any ? line.maxGap(s.tier()) : first + line.maxGap(Tier.NEAR);
+			if (s.d() - (any ? last : lastOwn(line, s, first)) > allowed) {
 				return withLength(line, any ? last : 0);
 			}
 			last = s.d();
@@ -346,14 +466,14 @@ public final class CrumbLines {
 		return withLength(line, any ? last : 0);
 	}
 
-	/** Where the line last leaves its own box before this spot (0 if it starts out of it). */
-	private static int lastOwn(Line line, Spot before) {
+	/** Where the line last leaves its own box before this spot, less {@code first} (0 if it starts out of it). */
+	private static int lastOwn(Line line, Spot before, int first) {
 		int out = 0;
 		for (int d = 0; d < before.d(); d += STEP) {
 			int px = (int) Math.floor(line.x() + 0.5 + line.ux() * d);
 			int pz = (int) Math.floor(line.z() + 0.5 + line.uz() * d);
 			if (line.inOwn(px, pz, OWN_MARGIN)) {
-				out = Math.max(0, d - FIRST);
+				out = Math.max(0, d - first);
 			}
 		}
 		return out;

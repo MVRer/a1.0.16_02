@@ -175,8 +175,9 @@ public class SelfCreated3PyramidTests {
 				centre.getZ())) && PyramidShape.stripDepth(made.get().variant()) == 1, "the 191 on flat land: " + made);
 		Optional<com.forzacode.a1016_02.world.sc2.kit.Start> shorter = PyramidSiting.LAND.find(query(far, flat, 0, 256), config, new PyramidSiting.Samples(flat));
 		helper.assertTrue(shorter.isPresent() && PyramidShape.size(shorter.get().variant()) < 3, "a short world takes a smaller one: " + shorter);
-		helper.assertTrue(Sc16Config.CURRENT == 4 && config.weight(3) == 1 && new Sc16Config().spread(3) == 40 && new Sc16Config().spread(2) == 24
-				&& new Sc16Config().spread(1) == 16, "config version 4");
+		// Round 4 added a step (version 5: the small class's R0); the weights and spreads are version 4's.
+		helper.assertTrue(Sc16Config.CURRENT == 5 && config.weight(3) == 1 && new Sc16Config().spread(3) == 40 && new Sc16Config().spread(2) == 24
+				&& new Sc16Config().spread(1) == 16, "config version 5");
 		Sc16Config old = new Sc16Config();
 		old.version = 3;
 		old.sizeWeights = new double[] {0.1, 0.45, 0.45};
@@ -187,8 +188,10 @@ public class SelfCreated3PyramidTests {
 		old.darkEveryMin = 8;
 		old.darkEveryMax = 12;
 		old.glimpseAfter = 4;
+		old.minOriginDistance = 352;
 		old.upgrade();
-		helper.assertTrue(old.sizeWeights.length == 4 && old.apexLightChance == 0.75 && old.version == 4 && old.closeAfterSeconds == 40
+		// Through version 5 since round 4: R0 from 352 to the small class's 600.
+		helper.assertTrue(old.sizeWeights.length == 4 && old.apexLightChance == 0.75 && old.version == 5 && old.minOriginDistance == 600 && old.closeAfterSeconds == 40
 				&& old.closeMinDistance == 12 && old.darkStepsMin == 6 && old.darkEveryMin == 5 && old.darkEveryMax == 8 && old.glimpseAfter == 3,
 				"the upgrade from 3");
 		Sc16Config mine = new Sc16Config();
@@ -289,13 +292,14 @@ public class SelfCreated3PyramidTests {
 	}
 
 	/**
-	 * 19 v3's distances and marker (D-109, D-112): every segment of a world starts 512 to 768 out on its half-axis and is
-	 * 512 to 1 024 long; the marker structure's chunks are each segment's middle chunk (in step with the plan).
+	 * 19's distances and marker (D-109, D-112; round 4, D-128 and the rulings after wave 1: from 2 048): every segment of a
+	 * world starts 2 048 to 2 304 out on its half-axis and is 512 to 1 024 long; the marker structure's chunks are each segment's middle
+	 * chunk (in step with the plan).
 	 */
 	@GameTest
 	public void theLineIsNearerAndLongerAndItsMarkerKeepsStep(GameTestHelper helper) {
 		Sc19Config config = new Sc19Config();
-		helper.assertTrue(config.startMin == 512 && config.startSpread == 256 && config.lengthMin == 512 && config.lengthMax == 1024, "the line's numbers");
+		helper.assertTrue(config.startMin == 2048 && config.startSpread == 256 && config.lengthMin == 512 && config.lengthMax == 1024, "the line's numbers");
 		List<String> wrong = new ArrayList<>();
 		for (long seed : new long[] {1L, 77L, -9_000_000_001L}) {
 			Snapshot snapshot = Sc2RealNoise.snapshot(seed);
@@ -308,7 +312,7 @@ public class SelfCreated3PyramidTests {
 			for (int i = 0; i < segments.size(); i++) {
 				LinePlan.Segment s = segments.get(i);
 				int near = Math.min(Math.abs(s.t0()), Math.abs(s.t1()));
-				if (near < 512 || near > 768 + LinePlan.BAY || s.length() < 512 - 2 * LinePlan.BAY || s.length() > 1024) {
+				if (near < 2048 || near > 2304 + LinePlan.BAY || s.length() < 512 - 2 * LinePlan.BAY || s.length() > 1024) {
 					wrong.add(seed + ": " + s.arm() + " from " + near + ", " + s.length() + " long");
 				}
 				int t = (s.t0() + s.t1()) / 2;

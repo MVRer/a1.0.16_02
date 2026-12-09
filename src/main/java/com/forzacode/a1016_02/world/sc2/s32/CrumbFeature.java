@@ -121,10 +121,21 @@ public record CrumbFeature() implements Feature {
 
 	/** Builds this chunk's crumbs of these lines (worldgen's own path once the lines are found; tests give their own). */
 	public static int decorate(WorldGenLevel level, ChunkPos chunk, Snapshot snapshot, Sc32Config config, List<Line> lines) {
+		return decorate(level, chunk, snapshot, config, lines, null);
+	}
+
+	/**
+	 * {@link #decorate(WorldGenLevel, ChunkPos, Snapshot, Sc32Config, List)} with these boxes kept out instead of the
+	 * chunk's structures and scars (null: the chunk's): a test comparing it with {@link #live} gives both the same.
+	 */
+	public static int decorate(WorldGenLevel level, ChunkPos chunk, Snapshot snapshot, Sc32Config config, List<Line> lines, @Nullable List<BoundingBox> keepOut) {
 		if (lines.isEmpty()) {
 			return 0;
 		}
 		Build b = new Build(level, chunk, snapshot, config);
+		if (keepOut != null) {
+			b.keepOut = List.copyOf(keepOut);
+		}
 		int built = 0;
 		for (Line line : lines) {
 			built += b.line(line);
@@ -218,21 +229,28 @@ public record CrumbFeature() implements Feature {
 			return built;
 		}
 
-		/** Builds one crumb if it finds footing and nothing forbids it; the crumb built, or null. */
-		CrumbData.@Nullable Crumb spot(Spot spot) {
+		/** A crumb's footing chosen and its cells there: what {@link #spot} writes, and what the runtime laying leaves. */
+		record Chosen(Found found, Foot foot, List<Cell> cells) {
+		}
+
+		/**
+		 * The footing a crumb would be built on now and its cells, or null (and {@link #why}): the shift whose footing holds
+		 * and whose cells take only the land's blocks, out of every structure: the first (versions 1 and 3) or the highest of
+		 * them (version 2: each one's cells kept by its spot, the one chosen built). {@code strict}: every own cell also one
+		 * a block may be left in now (air, a plant the game lets a block replace, water), as the runtime's {@code leave} asks.
+		 */
+		@Nullable Chosen choose(Spot spot, boolean strict) {
 			if (nearSpawn(spot.x(), spot.z())) {
 				why = "spawn";
 				return null;
 			}
-			// The shift whose footing holds and whose cells take only the land's blocks, out of every structure: the first
-			// (version 1) or the highest of them (version 2: each one's cells kept by its spot, the one chosen built).
 			java.util.Map<Found, Cell[]> kept = new java.util.HashMap<>();
 			java.util.Map<Found, Foot> keptFoot = new java.util.HashMap<>();
 			why = "footing";
 			Found found = CrumbFooting.find(ground, spot, chunk, at -> {
 				Foot f = foot(spot, at);
 				List<Cell> cells = new ArrayList<>(CrumbShapes.cells(spot, f));
-				if (!allowed(cells)) {
+				if (!allowed(cells) || strict && !leavable(cells)) {
 					return false;
 				}
 				kept.put(at, cells.toArray(new Cell[0]));
@@ -242,8 +260,31 @@ public record CrumbFeature() implements Feature {
 			if (found == null) {
 				return null;
 			}
-			Foot f = keptFoot.get(found);
-			List<Cell> cells = new ArrayList<>(List.of(kept.get(found)));
+			return new Chosen(found, keptFoot.get(found), new ArrayList<>(List.of(kept.get(found))));
+		}
+
+		/** True if every own cell is one a block may be left in by the runtime (replaceable, no block entity). */
+		boolean leavable(List<Cell> cells) {
+			for (Cell c : cells) {
+				if (c.own()) {
+					BlockState there = level.getBlockState(c.pos());
+					if (!there.canBeReplaced() || there.hasBlockEntity()) {
+						why = "would not leave in " + there.getBlock().getDescriptionId();
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		/** Builds one crumb if it finds footing and nothing forbids it; the crumb built, or null. */
+		CrumbData.@Nullable Crumb spot(Spot spot) {
+			Chosen chosen = choose(spot, false);
+			if (chosen == null) {
+				return null;
+			}
+			Foot f = chosen.foot();
+			List<Cell> cells = chosen.cells();
 			if (dry) {
 				why = "would build";
 				return null;
@@ -283,7 +324,10 @@ public record CrumbFeature() implements Feature {
 			}
 			deadGround(w, spot, f, own);
 			// Version 2 (every second mid crowned, so taller under trees): the hole from the crumb's foot up, not over its top.
-			canopy(w, f, spot.line().version() >= CrumbFooting.RISES_FROM ? Math.min(top, f.y()) : top);
+			// Version 3 (R4-C): no hole in the trees at all.
+			if (!spot.line().sparse()) {
+				canopy(w, f, spot.line().version() >= CrumbFooting.RISES_FROM ? Math.min(top, f.y()) : top);
+			}
 			CrumbData.Crumb crumb = record(spot, f, cells, torches);
 			CrumbData.offer(crumb);
 			return crumb;

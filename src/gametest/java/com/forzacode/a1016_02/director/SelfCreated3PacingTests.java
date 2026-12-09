@@ -47,13 +47,19 @@ import org.jspecify.annotations.Nullable;
  * the world's creation, asleep until Traces, denser and found from far), their answers, the crumbs' runtime moments and
  * the depths. The dry runs are {@link SelfCreated2PacingTests}' (192 seeds of 20 h per tempo, the registered deck, the
  * second wave's moments as {@code SimFits} has them); this class adds round 3's bounds, its rows of "what a player meets"
- * and a dense world, and the live hooks (01+ asleep, the wave's moments that are no card).
+ * and a dense world, and the live hooks (01+ asleep, the wave's moments that are no card). R4-P
+ * (docs/SELF_CREATED_2_R4.md, "Pacing (R4-P)"): round 4's places by the world's played hours ({@code SimFits.ROUND_4},
+ * measured by {@link PresenceModel}), the rows by played hour, and the when-asked survey behind them. FIX-R4-P: a place
+ * that arrives is no moment of the wave (built out of everyone's view, nobody goes through it then); meeting or entering
+ * it later is, as the visits already pace it.
  */
 public class SelfCreated3PacingTests {
 	/** A world much denser than the dry runs' (every hour of play there a third: visits three times as often). */
 	static final double DENSE_SHARE = 0.3;
 	/** The sessions the rows are read at. */
 	static final List<Integer> SESSIONS = List.of(1, 3, 5);
+	/** R4-P: the played hours round 4's rows are read at (F3's 6 and 12 for a place met; 12 and 20 for an answer felt). */
+	static final List<Integer> HOURS = List.of(6, 12, 20);
 
 	/**
 	 * One run per tuning seed of this tempo over this deck: the rules with {@code pacing}'s wave (its {@code s}, {@code t}
@@ -62,9 +68,16 @@ public class SelfCreated3PacingTests {
 	 */
 	static List<DirectorSim.Result> runs(Tempo tempo, List<CardInfo> deck, Sc01Config pacing, @Nullable Sc01Config places,
 			@Nullable Predicate<CardInfo> never, @Nullable ToDoubleFunction<CardInfo> chance, @Nullable Consumer<DirectorSim.Params> tweak) {
+		return runs(tempo, deck, pacing, places, never, chance, tweak, DirectorApi.tuningSeeds());
+	}
+
+	/** {@link #runs} over these seeds. */
+	static List<DirectorSim.Result> runs(Tempo tempo, List<CardInfo> deck, Sc01Config pacing, @Nullable Sc01Config places,
+			@Nullable Predicate<CardInfo> never, @Nullable ToDoubleFunction<CardInfo> chance, @Nullable Consumer<DirectorSim.Params> tweak,
+			List<Long> seeds) {
 		List<DirectorSim.Result> out = new ArrayList<>();
 		Pacing timing = new Pacing();
-		for (long seed : DirectorApi.tuningSeeds()) {
+		for (long seed : seeds) {
 			DirectorConfig config = new DirectorConfig();
 			DirectorRules rules = DirectorRules.from(timing, config, com.forzacode.a1016_02.debug.Playthrough.profile(seed, tempo));
 			ScPacing.apply(rules, pacing, timing.paceFactor(tempo));
@@ -88,15 +101,18 @@ public class SelfCreated3PacingTests {
 	}
 
 	/**
-	 * His places in a set of runs (R3-P): visits a played hour from Traces; answers a visit, a played hour from Traces, the
-	 * most in one in-game day and in one visit; answers that came in a quiet but a player's first (the kit refuses them);
-	 * the most of the wave's moments in an hour the director paces (its cards and the crumbs, 33 left out) and with the
-	 * depths; and per session (1, 3, 5): the runs that lasted that many, a place's sign seen by then (T4 folded in:
-	 * {@link SimFits#SIGN_PER_SESSION} a session, on dice of the run's own), a place entered awake, an answer felt.
+	 * His places in a set of runs (R3-P; R4-P): visits a played hour from Traces; answers a visit, a played hour from
+	 * Traces, the most in one in-game day and in one visit; answers that came in a quiet but a player's first (the kit
+	 * refuses them); the most of the wave's moments in an hour the director paces (its cards and the crumbs, 33 left out)
+	 * and with the depths; per session (1, 3, 5): the runs that lasted that many, a place entered awake, an answer felt;
+	 * and per played hour of the run (6, 12, 20:
+	 * {@link #HOURS}): a place met (F3 folded in: each run's first meeting drawn from {@link SimFits#MET_BY} on dice of the
+	 * run's own), a place entered awake, an answer felt.
 	 */
 	record PlaceRows(double visitsPerHour, double answersPerVisit, double answersPerHour, int mostADay, int mostAVisit, int inQuiet,
-			int mostDirectorAnHour, int mostAnHour, int clustered, Map<Integer, Integer> runs, Map<Integer, Integer> sign, Map<Integer, Integer> entered,
-			Map<Integer, Integer> answered) {
+			int mostDirectorAnHour, int mostAnHour, int clustered, Map<Integer, Integer> runs, Map<Integer, Integer> entered,
+			Map<Integer, Integer> answered, int hourRuns, Map<Integer, Integer> metBy, Map<Integer, Integer> enteredBy,
+			Map<Integer, Integer> answeredBy) {
 		static PlaceRows of(List<DirectorSim.Result> results) {
 			double awakeHours = 0;
 			int visits = 0;
@@ -108,9 +124,11 @@ public class SelfCreated3PacingTests {
 			int mostAll = 0;
 			int clustered = 0;
 			Map<Integer, Integer> runs = new HashMap<>();
-			Map<Integer, Integer> sign = new HashMap<>();
 			Map<Integer, Integer> entered = new HashMap<>();
 			Map<Integer, Integer> answered = new HashMap<>();
+			Map<Integer, Integer> metBy = new HashMap<>();
+			Map<Integer, Integer> enteredBy = new HashMap<>();
+			Map<Integer, Integer> answeredBy = new HashMap<>();
 			for (DirectorSim.Result r : results) {
 				long hour = r.rules.hourTicks;
 				awakeHours += (r.stageTicks(Stage.TRACES) + r.stageTicks(Stage.PROXIMITY) + r.stageTicks(Stage.TELLING)) / (double) hour;
@@ -154,25 +172,45 @@ public class SelfCreated3PacingTests {
 				mostAll = Math.max(mostAll, most);
 				clustered += most > 2 ? 1 : 0;
 				List<Long> ends = r.events.stream().filter(e -> e.kind() == DirectorSim.Kind.SESSION_END).map(DirectorSim.Event::play).toList();
-				// SplittableRandom: a fresh java.util.Random's first doubles for neighbouring seeds lie together.
-				java.util.SplittableRandom signs = new java.util.SplittableRandom(r.params.seed ^ 0x5C3_7404L);
-				int seenAt = Integer.MAX_VALUE;
-				for (int s = 1; s <= ends.size() && seenAt == Integer.MAX_VALUE; s++) {
-					seenAt = signs.nextDouble() < SimFits.SIGN_PER_SESSION ? s : Integer.MAX_VALUE;
-				}
 				for (int n : SESSIONS) {
 					if (ends.size() < n) {
 						continue;
 					}
 					long end = ends.get(n - 1);
 					runs.merge(n, 1, Integer::sum);
-					sign.merge(n, seenAt <= n ? 1 : 0, Integer::sum);
 					entered.merge(n, r.events.stream().anyMatch(e -> e.kind() == DirectorSim.Kind.VISIT && e.play() <= end) ? 1 : 0, Integer::sum);
 					answered.merge(n, r.events.stream().anyMatch(e -> e.kind() == DirectorSim.Kind.ANSWER && e.play() <= end) ? 1 : 0, Integer::sum);
 				}
+				// R4-P: F3 folded in. SplittableRandom: a fresh java.util.Random's first doubles for neighbouring seeds lie together.
+				double metAt = metHour(new java.util.SplittableRandom(r.params.seed ^ 0x5C4_7404L).nextDouble());
+				for (int h : HOURS) {
+					long by = r.startPlay + h * hour;
+					metBy.merge(h, metAt <= h ? 1 : 0, Integer::sum);
+					enteredBy.merge(h, r.events.stream().anyMatch(e -> e.kind() == DirectorSim.Kind.VISIT && e.play() <= by) ? 1 : 0, Integer::sum);
+					answeredBy.merge(h, r.events.stream().anyMatch(e -> e.kind() == DirectorSim.Kind.ANSWER && e.play() <= by) ? 1 : 0, Integer::sum);
+				}
 			}
 			return new PlaceRows(awakeHours <= 0 ? 0 : visits / awakeHours, visits == 0 ? 0 : answers / (double) visits,
-					awakeHours <= 0 ? 0 : answers / awakeHours, mostADay, mostAVisit, inQuiet, mostDirector, mostAll, clustered, runs, sign, entered, answered);
+					awakeHours <= 0 ? 0 : answers / awakeHours, mostADay, mostAVisit, inQuiet, mostDirector, mostAll, clustered, runs, entered, answered,
+					results.size(), metBy, enteredBy, answeredBy);
+		}
+
+		/** The played hour a run first meets one of his places, for a uniform draw {@code u}: {@link SimFits#MET_BY} read backwards. */
+		static double metHour(double u) {
+			double[][] cdf = SimFits.MET_BY;
+			for (int i = 1; i < cdf.length; i++) {
+				if (u < cdf[i][1]) {
+					double[] a = cdf[i - 1];
+					double[] b = cdf[i];
+					return a[0] + (b[0] - a[0]) * (u - a[1]) / Math.max(1e-9, b[1] - a[1]);
+				}
+			}
+			return cdf[cdf.length - 1][0];
+		}
+
+		/** The share of the runs that met, entered or felt an answer by played hour {@code h} ({@link #HOURS}). */
+		double byHour(Map<Integer, Integer> counts, int h) {
+			return hourRuns == 0 ? 0 : counts.getOrDefault(h, 0) / (double) hourRuns;
 		}
 
 		static int mostInAnHour(List<Long> times, long hour) {
@@ -201,8 +239,12 @@ public class SelfCreated3PacingTests {
 					visitsPerHour, answersPerVisit, answersPerHour, mostADay, mostAVisit, inQuiet, mostDirectorAnHour, mostAnHour, clustered,
 					runs.getOrDefault(1, 0)));
 			for (int n : SESSIONS) {
-				out.append(String.format(Locale.ROOT, " by session %d (%d runs): a sign %.0f%%, entered awake %.0f%%, an answer %.0f%%;", n,
-						runs.getOrDefault(n, 0), 100 * share(sign, n), 100 * share(entered, n), 100 * share(answered, n)));
+				out.append(String.format(Locale.ROOT, " by session %d (%d runs): entered awake %.0f%%, an answer %.0f%%;", n, runs.getOrDefault(n, 0),
+						100 * share(entered, n), 100 * share(answered, n)));
+			}
+			for (int h : HOURS) {
+				out.append(String.format(Locale.ROOT, " by hour %d (%d runs): a place met %.0f%%, entered awake %.0f%%, an answer %.0f%%;", h, hourRuns,
+						100 * byHour(metBy, h), 100 * byHour(enteredBy, h), 100 * byHour(answeredBy, h)));
 			}
 			return out.toString();
 		}
@@ -302,6 +344,97 @@ public class SelfCreated3PacingTests {
 	public void theCrumbsAndTheDepthsStartTheWaveGap(GameTestHelper helper) {
 		helper.assertTrue(Services.director().waveMomentMay(helper.getLevel().getServer(), UUID.randomUUID()), "a stranger may");
 		helper.succeed();
+	}
+
+	/**
+	 * R4-P's survey (when asked: {@code -Pask=sc4pace}): the presence of round 4's places by the world's played hours in
+	 * F3's explorer model ({@link PresenceModel}: F3's own numbers first, as the check that the copy of its walk is
+	 * exact; then each hour's measures, the kinds met, with every site standing), and the dry runs around the shipped
+	 * {@code sc01} (FIX-R4-P): the presence at a half and twice, the depths' share at a half and twice; round 3's {@code s}
+	 * and {@code s} {0.3, 1.0}; the hunts' own knobs tried (the nights out after a visit 0.8 and 1.0, every night out 0.35,
+	 * {@code y} 1.5 with {@code z} 120); round 3's inputs as they were (the tables' "before"); and 960 other seeds than the
+	 * tuning's for the shipped, round 3's and {0.3, 1.0}'s {@code s} (the sampling spread of the hunts' median). Every tempo,
+	 * logged for the docs.
+	 */
+	@GameTest(maxTicks = 20000)
+	public void thePresenceByHourAndTheSweepWhenAsked(GameTestHelper helper) throws java.io.IOException {
+		if (!Boolean.getBoolean("a1016_02.sc4pace")) {
+			helper.succeed();
+			return;
+		}
+		com.forzacode.a1016_02.world.sc2.kit.Sc34Config c = new com.forzacode.a1016_02.world.sc2.kit.Sc34Config();
+		List<PresenceModel.World> worlds = PresenceModel.read();
+		PresenceModel.Hours live = PresenceModel.measure(c, worlds, 100, 40, true, false);
+		A1016_02.LOGGER.info("[a1016] sc4 presence: F3 {}; kinds met {}; first arrival median {} h, waits median {} h\n{}", live.f3(), live.kinds(),
+				median(live.firstArrival), median(live.arrivalWaits), live.table());
+		PresenceModel.Hours standing = PresenceModel.measure(c, worlds, 25, 20, true, true);
+		A1016_02.LOGGER.info("[a1016] sc4 presence, every site standing: kinds met {}\n{}", standing.kinds(), standing.table());
+		List<CardInfo> all = DirectorTestSupport.registryDeck();
+		Map<String, CardInfo> byId = new LinkedHashMap<>();
+		all.forEach(card -> byId.put(card.id(), card));
+		Sc01Config shipped = new Sc01Config();
+		Sc01Config r3s = new Sc01Config();
+		r3s.laterShares = new double[] {0.3, 0.4};
+		Sc01Config full = new Sc01Config();
+		full.laterShares = new double[] {0.3, 1.0};
+		Sc01Config r3 = new Sc01Config();
+		r3.laterShares = new double[] {0.3, 0.4};
+		r3.simRemainsShare = 0.10;
+		Sc01Config huntGaps = new Sc01Config();
+		huntGaps.huntGapHours = 1.5;
+		huntGaps.huntPullMinutes = 120;
+		// R3-P's dry-run inputs as they were (the "before"): no presence by the hour, round 3's chances and shares.
+		Map<String, Double> r3Chances = new java.util.HashMap<>(SimFits.CHANCES);
+		r3Chances.put("sc_31", 0.08);
+		r3Chances.put("sc_31c", 0.04);
+		double usual = new DirectorConfig().simFitChance;
+		Consumer<DirectorSim.Params> r3Presence = p -> {
+			p.presence = null;
+			p.fitChanceOf = card -> r3Chances.getOrDefault(card.id(), usual);
+			p.depthsShare = 0.25;
+			p.crumbsPerHour = 0.15;
+			p.crumbsSharedPerHour = 0.1;
+		};
+		Consumer<DirectorSim.Params> asMeasured = p -> {
+		};
+		Consumer<DirectorSim.Params> half = p -> p.presence = SimFits.ROUND_4.scaled(0.5);
+		List<Long> tuning = DirectorApi.tuningSeeds();
+		List<Long> other = new ArrayList<>();
+		for (long seed = 5000; seed < 5960; seed++) {
+			other.add(seed);
+		}
+		record Row(String name, Sc01Config cfg, Consumer<DirectorSim.Params> tweak, List<Long> seeds) {
+		}
+		List<Row> rows = List.of(new Row("shipped, as measured", shipped, asMeasured, tuning), new Row("shipped, half the presence", shipped, half, tuning),
+				new Row("shipped, twice the presence", shipped, p -> p.presence = SimFits.ROUND_4.scaled(2), tuning),
+				new Row("shipped, half the depths' share", shipped, p -> p.depthsShare = SimFits.DEPTHS_SHARE / 2, tuning),
+				new Row("shipped, twice the depths' share", shipped, p -> p.depthsShare = SimFits.DEPTHS_SHARE * 2, tuning),
+				new Row("round 3's s, as measured", r3s, asMeasured, tuning), new Row("s 0.3 1.0, as measured", full, asMeasured, tuning),
+				new Row("s 0.3 1.0, half the presence", full, half, tuning), new Row("round 3's inputs, round 3's presence", r3, r3Presence, tuning),
+				new Row("shipped, nights out after a visit 0.8", shipped, p -> p.calledNightOut = 0.8, tuning),
+				new Row("shipped, nights out after a visit 1.0", shipped, p -> p.calledNightOut = 1.0, tuning),
+				new Row("s 0.3 1.0, nights out after a visit 0.8", full, p -> p.calledNightOut = 0.8, tuning),
+				new Row("s 0.3 1.0, nights out after a visit 1.0", full, p -> p.calledNightOut = 1.0, tuning),
+				new Row("shipped, nights out 0.35", shipped, p -> p.nightOut = 0.35, tuning), new Row("shipped, y 1.5 and z 120", huntGaps, asMeasured, tuning),
+				new Row("shipped, 960 other seeds", shipped, asMeasured, other), new Row("round 3's s, 960 other seeds", r3s, asMeasured, other),
+				new Row("s 0.3 1.0, 960 other seeds", full, asMeasured, other));
+		for (Row row : rows) {
+			for (Tempo tempo : Tempo.values()) {
+				List<DirectorSim.Result> runs = runs(tempo, all, row.cfg(), row.cfg(), null, null, row.tweak(), row.seeds());
+				SelfCreated2PacingTests.Experience wave = SelfCreated2PacingTests.Experience.of(runs, byId);
+				A1016_02.LOGGER.info(String.format(Locale.ROOT,
+						"[a1016] sc4 sweep %s, %s: %s; %s; real from Proximity %.3f a played hour, a hunt by five sessions %.1f%%, the first hunt's median %.2f h; %s",
+						row.name(), tempo, DirectorTestSupport.FirstHour.of(runs).summary(), wave.summary(), wave.proximityRealPerHour(), 100 * wave.hunt(5),
+						wave.firstHuntMedian(), PlaceRows.of(runs).summary()));
+			}
+		}
+		helper.succeed();
+	}
+
+	private static double median(List<Double> values) {
+		List<Double> sorted = new ArrayList<>(values);
+		sorted.sort(null);
+		return sorted.isEmpty() ? Double.NaN : sorted.get(sorted.size() / 2);
 	}
 
 	/**

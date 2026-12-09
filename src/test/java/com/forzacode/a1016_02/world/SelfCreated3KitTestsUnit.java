@@ -39,7 +39,8 @@ class SelfCreated3KitTestsUnit {
 		Sc18Config c18 = new Sc18Config();
 		Sc20Config c20 = new Sc20Config();
 		assertTrue(c16.fromStage == 0 && c17.fromStage == 0 && c18.fromStage == 0 && c20.fromStage == 0, "a stage gate by default");
-		assertTrue(c16.minOriginDistance == 352 && c17.minOriginDistance == 384 && c18.minOriginDistance == 416 && c20.minOriginDistance == 416,
+		// Round 4 (D-128): R0 is each kind's smallest class's distance (16 and 20 from the small one's 600, 17 and 18 the medium's 1000).
+		assertTrue(c16.minOriginDistance == 600 && c17.minOriginDistance == 1000 && c18.minOriginDistance == 1000 && c20.minOriginDistance == 600,
 				"R0: " + c16.minOriginDistance + " " + c17.minOriginDistance + " " + c18.minOriginDistance + " " + c20.minOriginDistance);
 		Map<String, Object> configs = Map.of("s16", c16, "s17", c17, "s18", c18, "s20", c20);
 		Snapshot alone = new Snapshot(true, Stage.ALONE, BlockPos.ZERO, 1L, 2L, configs, true);

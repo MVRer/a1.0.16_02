@@ -12,15 +12,15 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class Sc18Config implements ModConfig.Versioned, Sc2Kind.Gates {
 	public static final String SECTION = "sc18";
-	public static final int CURRENT = 3;
+	public static final int CURRENT = 4;
 
 	public int version = 0;
 	/** The lowest stage whose new land may hold one (0: from the world's creation, D-108). */
 	@SerializedName("a")
 	public int fromStage = 0;
-	/** No start nearer than this to (0, 0) or to the world spawn (blocks). */
+	/** No start nearer than this to (0, 0) or to the world spawn (blocks; version 4: the medium class's least distance, D-128). */
 	@SerializedName("b")
-	public int minOriginDistance = 416;
+	public int minOriginDistance = 1000;
 	/** At least 40 % of the 81 ground samples rise this far over the floor (blocks; 36 in version 1, R10-3). */
 	@SerializedName("c")
 	public int minRise = 28;
@@ -97,6 +97,10 @@ public final class Sc18Config implements ModConfig.Versioned, Sc2Kind.Gates {
 			Sc18Config d = new Sc18Config();
 			fromStage = ModConfig.Upgrades.keepOrNew(fromStage, 1, d.fromStage);
 			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 700, d.minOriginDistance);
+		}
+		if (version >= 1 && version < 4) {
+			// 3 to 4 (round 4, D-127, D-128): the hollow is of the medium class, where still version 3's.
+			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 416, new Sc18Config().minOriginDistance);
 		}
 		version = CURRENT;
 		return true;

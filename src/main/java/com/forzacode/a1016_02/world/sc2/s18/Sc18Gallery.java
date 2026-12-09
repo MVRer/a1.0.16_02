@@ -42,10 +42,17 @@ public final class Sc18Gallery {
 	/** How far north the copy for the section stands. */
 	static final int SECTION_AWAY = 480;
 
-	private record Spec(String id, boolean window, long seed, boolean section) {
+	/** {@code quiet}: -1 for round 3's exhibits; else round 4's quiet sign (D-132) at that level (0: the kit's), its night views only. */
+	private record Spec(String id, boolean window, long seed, boolean section, int quiet) {
+		Spec(String id, boolean window, long seed, boolean section) {
+			this(id, window, seed, section, -1);
+		}
 	}
 
-	private static final List<Spec> SPECS = List.of(new Spec("18", false, 0x18A1L, true), new Spec("18w", true, 0x18B2L, false), new Spec("18p", false, 0x18A1L, false));
+	private static final List<Spec> SPECS = List.of(new Spec("18", false, 0x18A1L, true), new Spec("18w", true, 0x18B2L, false), new Spec("18p", false, 0x18A1L, false),
+			// Round 4 (R4-S, D-132): the quiet sign from 64, 96, 128 and 200 at midnight, at the quiet level and either side of it.
+			new Spec("q18", false, 0x18A1L, false, 0), new Spec("q18_lo", false, 0x18A1L, false, com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET - 1),
+			new Spec("q18_hi", false, 0x18A1L, false, com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET + 1));
 
 	private Sc18Gallery() {
 	}
@@ -117,7 +124,8 @@ public final class Sc18Gallery {
 
 	private static Gallery.Placed place(ServerLevel level, BlockPos origin, Spec spec) {
 		Direction facing = Direction.EAST;
-		Live.Result built = build(level, origin, facing, spec);
+		Live.Result built = spec.quiet() >= 0 ? com.forzacode.a1016_02.world.sc2.kit.Fault.quietAs(spec.quiet(), () -> build(level, origin, facing, spec))
+				: build(level, origin, facing, spec);
 		HollowShape shape = (HollowShape) built.shape();
 		int yf = shape.floorY();
 		BlockPos entrance = shape.entrance();
@@ -125,6 +133,13 @@ public final class Sc18Gallery {
 		if (!shape.valid()) {
 			views.addAll(Gallery.standardViews(level, built.box(), entrance, facing));
 			return new Gallery.Placed(built.box(), views, List.of());
+		}
+		if (spec.quiet() >= 0) {
+			// Round 4 (D-132): the quiet sign's night views, as the sign views look (4 over the sign point).
+			Live.settleLight(level, built.box());
+			int lit = spec.quiet() > 0 ? spec.quiet() : com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET;
+			return new Gallery.Placed(built.box(), com.forzacode.a1016_02.world.sc2.kit.Fault.quietAs(lit,
+					() -> com.forzacode.a1016_02.world.sc2.kit.FaultGallery.quietViews(level, shape.sign(), facing, 4.0, false)), List.of());
 		}
 		Direction right = facing.getClockWise();
 		if (spec.id().equals("18p")) {

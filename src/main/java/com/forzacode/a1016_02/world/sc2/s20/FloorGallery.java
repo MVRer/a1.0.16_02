@@ -36,9 +36,20 @@ final class FloorGallery {
 	static void register() {
 		Gallery.register(new Gallery.Exhibit("20", "20", (level, origin, seed) -> place(level, origin, seed, false)));
 		Gallery.register(new Gallery.Exhibit("20n", "20", (level, origin, seed) -> place(level, origin, seed, true)));
+		// Round 4 (R4-S, D-132): the quiet sign from 64, 96, 128 and 200 at midnight, at the quiet level and either side of it.
+		Gallery.register(new Gallery.Exhibit("q20", "20", (level, origin, seed) -> place(level, origin, seed, false, 0)));
+		Gallery.register(new Gallery.Exhibit("q20_lo", "20", (level, origin, seed) -> place(level, origin, seed, false,
+				com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET - 1)));
+		Gallery.register(new Gallery.Exhibit("q20_hi", "20", (level, origin, seed) -> place(level, origin, seed, false,
+				com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET + 1)));
 	}
 
 	private static Gallery.Placed place(ServerLevel level, BlockPos origin, long seed, boolean night) {
+		return place(level, origin, seed, night, -1);
+	}
+
+	/** {@code quiet}: -1 for round 3's exhibits; else round 4's quiet sign (D-132) at that level (0: the kit's), its night views only. */
+	private static Gallery.Placed place(ServerLevel level, BlockPos origin, long seed, boolean night, int quiet) {
 		int ox = origin.getX();
 		int oz = origin.getZ();
 		int g = origin.getY();
@@ -59,10 +70,16 @@ final class FloorGallery {
 		}
 		com.forzacode.a1016_02.A1016_02.LOGGER.info("[a1016] gallery 20: side {}, y {}", side, floor);
 		Start start = new Start(new BlockPos(ox, floor, oz), Direction.WEST, FloorShape.variant(side), SEED);
-		Live.Result built = Live.place(level, S20.KIND, start);
+		Live.Result built = quiet >= 0 ? com.forzacode.a1016_02.world.sc2.kit.Fault.quietAs(quiet, () -> Live.place(level, S20.KIND, start))
+				: Live.place(level, S20.KIND, start);
 		// Worldgen lights a chunk after it is built; here the light engine is asked to catch up before any camera looks.
 		Live.settleLight(level, built.box());
 		FloorShape shape = (FloorShape) built.shape();
+		if (quiet >= 0) {
+			int lit = quiet > 0 ? quiet : com.forzacode.a1016_02.world.sc2.kit.Fault.QUIET;
+			return new Gallery.Placed(built.box(), com.forzacode.a1016_02.world.sc2.kit.Fault.quietAs(lit,
+					() -> com.forzacode.a1016_02.world.sc2.kit.FaultGallery.quietViews(level, shape.sign(), Direction.WEST, 4.0, false)), List.of());
+		}
 		BlockPos door = shape.entrance();
 		GalleryProps.scaleFigure(level, door.offset(-2, 0, 2), 90.0F);
 		int[][] spots = {{-20, -14}, {-14, 9}, {-24, 2}, {8, -20}, {13, 17}, {-6, 22}, {21, -6}, {-27, -25}, {18, 4}, {-10, -24}, {-36, 30}, {30, -33},

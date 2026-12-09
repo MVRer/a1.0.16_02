@@ -68,7 +68,10 @@
 			"com.forzacode.a1016_02.world.SelfCreated3HollowFloorTests",
 			"com.forzacode.a1016_02.world.SelfCreated3CrumbTests",
 			"com.forzacode.a1016_02.world.SelfCreated3DepthsTests",
-			"com.forzacode.a1016_02.director.SelfCreated3PacingTests"
+			"com.forzacode.a1016_02.director.SelfCreated3PacingTests",
+			"com.forzacode.a1016_02.world.SelfCreated4FindTests",
+			"com.forzacode.a1016_02.world.SelfCreated4SignsTests",
+			"com.forzacode.a1016_02.world.SelfCreated4ArrivalTests"
 		],
 		"fabric-client-gametest": [
 			"com.forzacode.a1016_02.debug.gallery.GalleryClientTest",

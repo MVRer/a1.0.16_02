@@ -38,6 +38,7 @@ import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 
 import org.jspecify.annotations.Nullable;
@@ -505,6 +506,19 @@ public final class PlayerWatch {
 			}
 		});
 		return found;
+	}
+
+	/**
+	 * True if a player placed a block (still standing) or dug out a natural block anywhere in this box (inclusive), by the
+	 * footprint's per-chunk index over the box's chunks (R4-X measured 59 us for a 12 x 12 chunk box with 200 000 of each;
+	 * a cell-by-cell ask would be seconds). For a place arriving at runtime (R4-1): "never where a player has built or dug".
+	 * Sees what the footprint sees: blocks placed through items and blocks broken by players (not buckets, fire, pistons or
+	 * explosions), and not entries dropped past its cap.
+	 */
+	public boolean touchedIn(ServerLevel level, BoundingBox box) {
+		WatchData.Footprint footprint = footprint(level);
+		return footprint.placed.anyIn(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())
+				|| footprint.dug.anyIn(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
 	}
 
 	/** Positions within {@code radius} (cube) where players dug out natural blocks. */

@@ -73,9 +73,15 @@ final class ArchiveShape implements Shape {
 	 * front of it (R11-12, R10-6). 3 (round 3, D-113, docs/SELF_CREATED_2_R3.md): the stacks: the hall 41 high, three tiers
 	 * of stacks with decks at 9, 18 and 27, the light a grid of single glowstone floating at 17 where the old ceiling was;
 	 * the well ({@link Well}) beside it from the world's bottom to a cut over the land, its face toward the origin missing;
-	 * the six's records written.
+	 * the six's records written. 4 (FIX-R3-17): the well's top a piece of land lifted over its own. 5 (round 4, R4-S,
+	 * D-132, docs/SELF_CREATED_2_R4.md): the sign quiet, every block but the lights as 4 builds it: the lighting fault on
+	 * the piece's faces only in the chunk-aligned 16 x 16 in front of the way in ({@link Well#wayInSquare}: half the front
+	 * face, beside the crack), only its foot ({@link Well#QUIET_UP} over the land: a lit band, not a lit wall), at
+	 * {@link com.forzacode.a1016_02.world.sc2.kit.Fault#quietLevel}; the galleries' own lights inside as before.
 	 */
-	public static final int VERSION = 4;
+	public static final int VERSION = 5;
+	/** Version 5 (R4-S, D-132): the quiet sign. */
+	public static final int QUIET_FROM = 5;
 	/** Version 2: no lining in the last cells this many inside a mouth (none in view from outside). */
 	static final int BARE = 6;
 	/** Version 2: the notch outside a mouth is this many cells deep. */
@@ -114,6 +120,17 @@ final class ArchiveShape implements Shape {
 		return extra.getIntArray(EXTRA_TUNNELS).orElse(new int[0]);
 	}
 
+	/** Its size class (docs/SELF_CREATED_2_R4.md, D-128): the well's forms (version 3 on) medium, the notch form before small. */
+	@Override
+	public com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass() {
+		return sizeClass(version);
+	}
+
+	/** {@link #sizeClass} of a shape version. */
+	static com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass(int version) {
+		return version >= 3 ? com.forzacode.a1016_02.world.sc2.kit.SizeClass.MEDIUM : com.forzacode.a1016_02.world.sc2.kit.SizeClass.SMALL;
+	}
+
 	@Override
 	public BoundingBox box() {
 		return plan.box();
@@ -132,6 +149,12 @@ final class ArchiveShape implements Shape {
 	@Override
 	public BlockPos sign() {
 		return plan.well != null ? plan.well.sign() : plan.entrance();
+	}
+
+	/** Version {@value #QUIET_FROM}'s one lit square (D-132): the chunk in front of the well's way in ({@link Well#wayInSquare}). */
+	@Override
+	public @Nullable BoundingBox quietSquare() {
+		return version >= QUIET_FROM && plan.well != null ? plan.well.wayInSquare() : null;
 	}
 
 	@Override
@@ -212,7 +235,11 @@ final class ArchiveShape implements Shape {
 			} else {
 				apron(w, plan.well);
 			}
-			faceLights(w, plan.well);
+			if (version >= QUIET_FROM) {
+				faceLights(w, plan.well, plan.well.wayInSquare(), com.forzacode.a1016_02.world.sc2.kit.Fault.quietLevel(), Well.QUIET_UP);
+			} else {
+				faceLights(w, plan.well, null, com.forzacode.a1016_02.world.sc2.kit.Fault.LEVEL, Integer.MAX_VALUE);
+			}
 		}
 		// 2b. Version 2: the mouths' notches open to the sky, the light in the open way's lintel, dead ground before it.
 		if (version >= 2) {
@@ -675,8 +702,16 @@ final class ArchiveShape implements Shape {
 		}
 	}
 
-	/** The lighting fault on the well's piece of land: lights one out from its four faces, from the land up ({@link Well#faceLight}). */
-	private static void faceLights(Writer w, Well well) {
+	/**
+	 * The lighting fault on the well's piece of land: lights of {@code level} one out from its four faces, from the land up
+	 * ({@link Well#faceLight}); only in {@code only}'s columns where given (version 5: the way in's square) and at most
+	 * {@code up} over the land there (version 5: {@value Well#QUIET_UP}, a lit band at the face's foot, not a lit wall).
+	 * Returns the lights set.
+	 */
+	static List<BlockPos> faceLights(Writer w, Well well, @Nullable BoundingBox only, int level, int up) {
+		List<BlockPos> out = new ArrayList<>();
+		BlockState dry = level == com.forzacode.a1016_02.world.sc2.kit.Fault.LEVEL ? Well.FAULT : com.forzacode.a1016_02.world.sc2.kit.Fault.lightOf(level, false);
+		BlockState wet = com.forzacode.a1016_02.world.sc2.kit.Fault.lightOf(level, true);
 		for (int i = -1; i <= Well.SIDE; i++) {
 			for (int j = -1; j <= Well.SIDE; j++) {
 				if (i >= 0 && i < Well.SIDE && j >= 0 && j < Well.SIDE) {
@@ -687,6 +722,9 @@ final class ArchiveShape implements Shape {
 				int x = column.getX();
 				int z = column.getZ();
 				if (x < w.minX() || x > w.maxX() || z < w.minZ() || z > w.maxZ()) {
+					continue;
+				}
+				if (only != null && (x < only.minX() || x > only.maxX() || z < only.minZ() || z > only.maxZ())) {
 					continue;
 				}
 				int ground;
@@ -701,19 +739,24 @@ final class ArchiveShape implements Shape {
 				} else {
 					ground = Math.max(w.ground(x, z), j == Well.SIDE ? well.floorY(well.kGround) : Integer.MIN_VALUE);
 				}
-				for (int y = ground + 1; y < below; y++) {
+				for (int y = ground + 1; y < below && y - ground <= up; y++) {
 					if (!well.faceLight(i, y, j, ground, below) || !w.inside(x, y, z)) {
 						continue;
 					}
 					BlockState here = w.get(x, y, z);
 					if (here.isAir()) {
-						w.set(x, y, z, Well.FAULT);
+						if (w.set(x, y, z, dry)) {
+							out.add(new BlockPos(x, y, z));
+						}
 					} else if (here.is(Blocks.WATER) && here.getFluidState().isSource()) {
-						w.set(x, y, z, com.forzacode.a1016_02.world.sc2.kit.Fault.lightOf(com.forzacode.a1016_02.world.sc2.kit.Fault.LEVEL, true));
+						if (w.set(x, y, z, wet)) {
+							out.add(new BlockPos(x, y, z));
+						}
 					}
 				}
 			}
 		}
+		return out;
 	}
 
 	/**

@@ -40,6 +40,10 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
  *
  * <p>Round 3 (R3-2): the 191, the offsets, the larger sizes' spread and the biome asked here raised the land 16 within 800
  * of the spawn from 65 % of the worlds (R3-0's find test) to 90 %.
+ *
+ * <p>Round 4 (docs/SELF_CREATED_2_R4.md, D-128): a size whose class ({@link PyramidShape#sizeClass}) may not stand this
+ * near the spawn or the origin is passed over, so the size picked by the weights falls to the largest that may (the kit
+ * refuses any shape that still would not, {@code Sc2Structure.site}).
  */
 public final class PyramidSiting implements Siting {
 	/** The apex stands at least this far over the water at sea. */
@@ -51,6 +55,8 @@ public final class PyramidSiting implements Siting {
 	/** Where the centre may stand, from the slot chunk's middle (blocks), nearest first (R3-2). */
 	static final int[][] OFFSETS = {{0, 0}, {16, 0}, {-16, 0}, {0, 16}, {0, -16}, {16, 16}, {16, -16}, {-16, 16}, {-16, -16}, {32, 0}, {-32, 0}, {0, 32},
 			{0, -32}};
+	/** The farthest {@link #OFFSETS} moves the centre (blocks). */
+	static final int OFFSET_MAX = 32;
 	/** A slot's siting stops trying spots once it has read the land this many times (about 0.25 ms a read; R3-2's measure). */
 	public static final int READS_MAX = 128;
 	/** One size stops trying spots once it has read this many more (the next size gets its turn). */
@@ -93,9 +99,15 @@ public final class PyramidSiting implements Siting {
 			// The slot's middle is the other form's (the sea's or the land's): it takes the slot, this one never would.
 			return Optional.empty();
 		}
+		com.forzacode.a1016_02.world.sc2.kit.Sc34Config sites = query.snapshot().sites();
 		for (int size : order(config, seed)) {
 			int spread = sea ? config.maxGroundSpread : config.spread(size);
 			int reach = PyramidShape.reach(size);
+			if (sites != null && !PyramidShape.sizeClass(size, sea).within(
+					com.forzacode.a1016_02.world.sc2.kit.Sites.largestAround(sites, query.snapshot().spawn(), mx, mz, reach + OFFSET_MAX))) {
+				// Round 4 (D-128): a size whose class may not stand this near the spawn; the largest that may is tried first.
+				continue;
+			}
 			int first = samples.reads();
 			for (int o = 0; o < (sea ? SEA_OFFSETS : OFFSETS.length); o++) {
 				if (samples.reads() > READS_MAX) {

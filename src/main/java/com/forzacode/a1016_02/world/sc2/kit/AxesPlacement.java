@@ -39,6 +39,15 @@ public final class AxesPlacement implements StructurePlacement, KitPlacement {
 		 * Any thread; cheap enough to ask for every chunk worldgen makes (it is cached per snapshot here).
 		 */
 		List<ChunkPos> chunks(@Nullable Snapshot snapshot, int minY, int maxY);
+
+		/**
+		 * True if the mark in {@code chunk} (one of {@link #chunks}) stands now (round 4: a feature whose parts are each
+		 * decided once says whether that part is built; with {@code generating}, the mark's chunk being made now, it may
+		 * decide it then). Any thread. True by default.
+		 */
+		default boolean shows(Snapshot snapshot, ChunkPos chunk, boolean generating, int minY, int maxY) {
+			return true;
+		}
 	}
 
 	private record Cached(@Nullable Snapshot snapshot, List<ChunkPos> chunks) {
@@ -63,6 +72,15 @@ public final class AxesPlacement implements StructurePlacement, KitPlacement {
 	/** Registers a feature's marks under its kind's id (init only). */
 	public static void register(String kind, Marks marks) {
 		MARKS.put(kind, marks);
+	}
+
+	/**
+	 * True if {@code kind}'s mark in {@code chunk} stands now ({@link Marks#shows}): its marker makes a start only then (with
+	 * {@code generating}, the chunk's starts being made now; otherwise {@code /locate} asking). Any thread.
+	 */
+	public static boolean shows(String kind, Snapshot snapshot, ChunkPos chunk, boolean generating) {
+		Marks marks = MARKS.get(kind);
+		return marks != null && marks.shows(snapshot, chunk, generating, minY, maxY);
 	}
 
 	/** The live overworld's height (from the snapshot's refresh). */

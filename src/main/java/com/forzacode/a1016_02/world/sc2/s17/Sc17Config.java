@@ -10,15 +10,15 @@ import com.google.gson.annotations.SerializedName;
  */
 public final class Sc17Config implements ModConfig.Versioned, Sc2Kind.Gates {
 	public static final String SECTION = "sc17";
-	public static final int VERSION = 2;
+	public static final int VERSION = 3;
 
 	public int version = 0;
 	/** The lowest stage whose newly generated land may hold one (0: from the world's creation, D-108). */
 	@SerializedName("a")
 	public int fromStage = 0;
-	/** No start nearer than this to the origin or the world spawn. */
+	/** No start nearer than this to the origin or the world spawn (version 3: the medium class's least distance, D-128). */
 	@SerializedName("b")
-	public int minOriginDistance = 384;
+	public int minOriginDistance = 1000;
 	/** The chance of the long hall (95 instead of 63, the bigger grid of cells). */
 	@SerializedName("c")
 	public double longHallChance = 0.25;
@@ -117,6 +117,10 @@ public final class Sc17Config implements ModConfig.Versioned, Sc2Kind.Gates {
 			Sc17Config d = new Sc17Config();
 			fromStage = ModConfig.Upgrades.keepOrNew(fromStage, 1, d.fromStage);
 			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 500, d.minOriginDistance);
+		}
+		if (version >= 1 && version < 3) {
+			// 2 to 3 (round 4, D-127, D-128): the archive is of the medium class, where still version 2's.
+			minOriginDistance = ModConfig.Upgrades.keepOrNew(minOriginDistance, 384, new Sc17Config().minOriginDistance);
 		}
 		version = VERSION;
 		return true;

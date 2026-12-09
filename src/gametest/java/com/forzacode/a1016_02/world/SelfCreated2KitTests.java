@@ -553,8 +553,11 @@ public class SelfCreated2KitTests {
 		helper.succeed();
 	}
 
-	/** The server stop clears the snapshot and the queues, so a second server in the same JVM starts with none of the first's. */
-	@GameTest
+	/**
+	 * The server stop clears the snapshot and the queues, so a second server in the same JVM starts with none of the first's.
+	 * In a test environment of its own (FIX-R4-III): it runs the stop's clearing and loads the plans again mid-run.
+	 */
+	@GameTest(environment = "a1016_02:world/sc2_stop")
 	public void theSnapshotAndTheQueuesAreClearedAtServerStop(GameTestHelper helper) {
 		ServerLevel level = helper.getLevel();
 		MinecraftServer server = level.getServer();

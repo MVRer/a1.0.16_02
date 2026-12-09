@@ -61,10 +61,10 @@ final class PyramidSlotCheck {
 	 * seed, version.
 	 */
 	static final long[][] STARTS = {
-		{-4180345853331630785L, 840, 103, -1000, 0, 43, 557681789001998997L, 6},
-		{-4180345853331630785L, 504, 68, -648, 0, 46, -5835174847385468838L, 6},
-		{-4180345853331630785L, -424, 63, -88, 3, 40, -2365718223731473753L, 6},
-		{-4180345853331630785L, 3048, 64, 616, 1, 43, 5138757204031835887L, 6},
+		{-4180345853331630785L, 840, 103, -1000, 0, 43, 557681789001998997L, 7},
+		{-4180345853331630785L, 504, 68, -648, 0, 46, -5835174847385468838L, 7},
+		{-4180345853331630785L, -424, 63, -88, 3, 40, -2365718223731473753L, 7},
+		{-4180345853331630785L, 3048, 64, 616, 1, 43, 5138757204031835887L, 7},
 	};
 
 	/** One land start of one world. */
@@ -111,7 +111,10 @@ final class PyramidSlotCheck {
 	static List<Found> starts(ServerLevel level) {
 		Holder<Structure> structure = Sc2RealNoise.structures(level).get(S16.ID);
 		Sc2Kind kind = Sc2Kind.get(S16.ID);
-		StructurePlacement placement = Sc2RealNoise.placement(level, structure);
+		// Round 3's rays and R0, pinned (round 4 moved the rays and the R0 out; the fixture is round 3's slots, and what it
+		// checks, the slot's fill, does not depend on where the slots are).
+		SelfCreated4FindTests.Era r3 = SelfCreated4FindTests.r3(level);
+		StructurePlacement placement = r3.placements().get(S16.ID);
 		List<Found> out = new ArrayList<>();
 		int slots = 0;
 		Snapshot keep = Snapshot.current();
@@ -121,7 +124,7 @@ final class PyramidSlotCheck {
 					break;
 				}
 				Sc2RealNoise.World world = Sc2RealNoise.normal(level, seed);
-				Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
+				Snapshot snapshot = new Snapshot(true, com.forzacode.a1016_02.core.Stage.TRACES, BlockPos.ZERO, world.seed(), 7L, r3.configs());
 				for (int[] c : SelfCreated2HeightsTests.CENTRES) {
 					for (ChunkPos chunk : Sc2RealNoise.candidates(world, placement, c[0], c[1], 2400, PER_CENTRE)) {
 						if (slots >= MAX_SLOTS) {

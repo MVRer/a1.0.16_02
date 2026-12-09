@@ -67,7 +67,8 @@ class SelfCreated3HollowFloorTestsUnit {
 			}
 		}
 		Snapshot snapshot = Sc2RealNoise.snapshot(world.seed());
-		LinePlan.Segment segment = LinePlan.of(snapshot.seed(), snapshot.salt(), new Sc19Config(), world.minY(), world.maxY()).getFirst();
+		// The pinned segment is laid out with round 3's line numbers (round 4 moved the line out; the pin is of the shape).
+		LinePlan.Segment segment = LinePlan.of(snapshot.seed(), snapshot.salt(), SelfCreated4FindTests.r3Line(), world.minY(), world.maxY()).getFirst();
 		long line = fillHash(registries, world, new LineShape(segment, world.terrain(), 3));
 		if (line != SelfCreated3HollowFloorTests.PIN3_LINE) {
 			wrong.add("s19 v3 fills to " + line + ", pinned " + SelfCreated3HollowFloorTests.PIN3_LINE);

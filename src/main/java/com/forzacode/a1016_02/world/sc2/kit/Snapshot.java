@@ -24,11 +24,19 @@ import org.jspecify.annotations.Nullable;
  * this. While there is none, the switch is off, the world spawn is not known yet or the stage is under a kind's
  * {@code fromStage} (0 by default since round 3, D-108: the places generate from the world's creation), no start is made.
  *
+ * <p>
+ * Round 4 (docs/SELF_CREATED_2_R4.md): the world's played hours and {@code sections.sc34} ({@link #sites}) ride along.
+ * With {@code sites} null (every snapshot a test makes with the older constructors) the round's rules are off: no class
+ * distances, no clock, every site due when its start chunk generates (round 3's "from creation").
+ *
  * @param configs    each kind's {@link Sc2Kind#config}, by id
  * @param spawnKnown false while the server is starting (before the overworld's spawn is set: the spawn-preparation
  *                   chunks get no start and no crumb), true once it runs (D-108)
+ * @param hours      the world's played hours ({@link Sites#hours}; D-126)
+ * @param sites      round 4's numbers ({@link Sc34Config}), or null: the round's rules off
  */
-public record Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, long salt, Map<String, Object> configs, boolean spawnKnown) {
+public record Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, long salt, Map<String, Object> configs, boolean spawnKnown, double hours,
+		@Nullable Sc34Config sites) {
 	/** How often the live one is taken again (ticks). */
 	public static final int REFRESH_TICKS = 100;
 
@@ -43,9 +51,44 @@ public record Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, 
 		configs = Map.copyOf(configs);
 	}
 
-	/** A snapshot whose world spawn is known (tests, and every one taken once the server runs). */
+	/** A snapshot without round 4's rules (tests): every site due when its start chunk generates. */
+	public Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, long salt, Map<String, Object> configs, boolean spawnKnown) {
+		this(enabled, stage, spawn, seed, salt, configs, spawnKnown, 0.0, null);
+	}
+
+	/** A snapshot whose world spawn is known, without round 4's rules (tests). */
 	public Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, long salt, Map<String, Object> configs) {
 		this(enabled, stage, spawn, seed, salt, configs, true);
+	}
+
+	/** The same with these played hours (tests: the clock moved on). */
+	public Snapshot withHours(double hours) {
+		return new Snapshot(enabled, stage, spawn, seed, salt, configs, spawnKnown, hours, sites);
+	}
+
+	/** The same with round 4's rules on ({@code sites}) or off (null). */
+	public Snapshot withSites(@Nullable Sc34Config sites) {
+		return new Snapshot(enabled, stage, spawn, seed, salt, configs, spawnKnown, hours, sites);
+	}
+
+	/** The same at another stage. */
+	public Snapshot withStage(Stage stage) {
+		return new Snapshot(enabled, stage, spawn, seed, salt, configs, spawnKnown, hours, sites);
+	}
+
+	/** True if round 4's rules are on (the live one's always are). */
+	public boolean ruled() {
+		return sites != null;
+	}
+
+	/** True if the clock is open (D-126; always with the round's rules off): a site whose hour has come may be built. */
+	public boolean clockOpen() {
+		return sites == null || Sites.open(sites, stage, hours);
+	}
+
+	/** True if a site of this arrival hour may be built now ({@link #clockOpen} and its hour come; always with the rules off). */
+	public boolean due(double arrival) {
+		return sites == null || clockOpen() && hours >= arrival;
 	}
 
 	/** The snapshot in use, or null (no server, or not taken yet). Any thread. */
@@ -70,7 +113,7 @@ public record Snapshot(boolean enabled, Stage stage, BlockPos spawn, long seed, 
 			}
 		}
 		return new Snapshot(SelfCreated.enabled(), state.stage(), overworld.getRespawnData().pos(), server.getWorldGenSettings().options().seed(),
-				state.worldgenSalt(), configs, spawnKnown);
+				state.worldgenSalt(), configs, spawnKnown, Sites.hours(server), Sc34Config.get());
 	}
 
 	/** Publishes a fresh live one; if it cannot be taken, the last one stays (logged once). Server thread. */

@@ -110,9 +110,14 @@ public final class HollowShape implements Shape {
 	 * plain (R11-8); 3 (R3-3, D-110, D-115), the summit cut, the piece hanging and the foot; 4 (FIX-R3-B, R3A-2), the sign
 	 * read from the ground: the bite two chunks wide where the neighbour across the way in's line stands high enough, lit
 	 * on its floor and up its faces, and the foot grey (gravel and the land's stone, no coarse dirt) with lights up the
-	 * slope's faces beside the mouth.
+	 * slope's faces beside the mouth. 5 (round 4, R4-S, D-132, docs/SELF_CREATED_2_R4.md): the sign quiet, every block but
+	 * the lights as 4 builds it (the bite, the grey foot, the piece and its light inside): no light on the bite, the foot's
+	 * lighting fault and the lights up its faces only in the chunk holding the way in's mouth ({@link #wayInSquare}) at
+	 * {@link Fault#quietLevel}, over the land's plants ({@link Fault#quiet}).
 	 */
-	public static final int VERSION = 4;
+	public static final int VERSION = 5;
+	/** Version 5 (R4-S, D-132): the quiet sign. */
+	public static final int QUIET_FROM = 5;
 	/** Version 4: the bite takes the neighbouring chunk too where its land stands at least this far over the cut. */
 	static final int WIDE_OVER = 6;
 	/** Version 4: the first light up a face of the bite stands this far over its floor (the floor's own lights reach under it). */
@@ -713,6 +718,25 @@ public final class HollowShape implements Shape {
 	/** Version 3's foot square (x and z; y from 16 under the floor to 64 over it), or null. */
 	public @Nullable BoundingBox foot() {
 		return foot;
+	}
+
+	/**
+	 * Version {@value #QUIET_FROM}'s one lit square (D-132): the chunk-aligned 16 x 16 of the foot holding the way in's mouth
+	 * (its outer cell), the foot's heights; null before, or with no foot.
+	 */
+	@Override
+	public @Nullable BoundingBox quietSquare() {
+		return wayInSquare();
+	}
+
+	/** {@link #quietSquare}: the chunk of the foot holding the mouth (version {@value #QUIET_FROM}), else null. */
+	public @Nullable BoundingBox wayInSquare() {
+		BoundingBox f = foot;
+		if (version < QUIET_FROM || f == null || way == null) {
+			return null;
+		}
+		BlockPos mouth = at(way.lane(), yf + 1, way.mouth());
+		return Fault.chunkSquare(mouth.getX(), mouth.getZ(), f.minY(), f.maxY());
 	}
 
 	// --- the variant ---
@@ -1594,6 +1618,14 @@ public final class HollowShape implements Shape {
 
 	// --- Shape ---
 
+	/** Its size class (docs/SELF_CREATED_2_R4.md, D-128). */
+	public static final com.forzacode.a1016_02.world.sc2.kit.SizeClass SIZE_CLASS = com.forzacode.a1016_02.world.sc2.kit.SizeClass.MEDIUM;
+
+	@Override
+	public com.forzacode.a1016_02.world.sc2.kit.SizeClass sizeClass() {
+		return SIZE_CLASS;
+	}
+
 	@Override
 	public BoundingBox box() {
 		return new BoundingBox(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
@@ -1861,7 +1893,7 @@ public final class HollowShape implements Shape {
 				lip(w, x, z, top, Math.min(out + 1, top + 3));
 			}
 		}
-		if (version >= 4) {
+		if (version >= 4 && version < QUIET_FROM) {
 			biteLights(w, s, b);
 		}
 		if (caps == null) {
@@ -2023,9 +2055,16 @@ public final class HollowShape implements Shape {
 				}
 			}
 		}
+		BoundingBox quiet = wayInSquare();
+		if (quiet != null) {
+			// Version 5 (D-132): the quiet fault over the way in's chunk only, and the lights up its faces there.
+			Fault.quiet(w, new BoundingBox(quiet.minX(), quiet.minY(), quiet.minZ(), quiet.maxX(), hi, quiet.maxZ()), hi, true);
+			footFaces(w, f, quiet, Fault.quietLevel());
+			return;
+		}
 		Fault.light(w, new BoundingBox(f.minX(), f.minY(), f.minZ(), f.maxX(), hi, f.maxZ()), hi);
 		if (version >= 4) {
-			footFaces(w, f);
+			footFaces(w, f, f, Fault.LEVEL);
 		}
 	}
 
@@ -2055,16 +2094,22 @@ public final class HollowShape implements Shape {
 	 * {@value #MOUTH_DARK} of the mouth (it stays black). Heights from the noise's land, so every chunk lights its own part
 	 * alike.
 	 */
-	private void footFaces(Writer w, BoundingBox f) {
+	private void footFaces(Writer w, BoundingBox f, BoundingBox only, int level) {
+		BlockState light = Fault.lightOf(level, false);
+		// Version 5: version 4's grid over the foot (the same columns asked), its lights only in the way in's chunk ({@code only}).
 		BoundingBox clip = w.clip();
+		int x0 = Math.max(Math.max(f.minX(), only.minX()), clip.minX());
+		int x1 = Math.min(Math.min(f.maxX(), only.maxX()), clip.maxX());
+		int z0 = Math.max(Math.max(f.minZ(), only.minZ()), clip.minZ());
+		int z1 = Math.min(Math.min(f.maxZ(), only.maxZ()), clip.maxZ());
 		BlockPos mouth = way == null ? null : at(way.lane(), yf + 1, way.mouth());
 		int bx = -facing.getStepX();
 		int bz = -facing.getStepZ();
-		for (int x = Math.max(f.minX(), clip.minX()); x <= Math.min(f.maxX(), clip.maxX()); x++) {
+		for (int x = x0; x <= x1; x++) {
 			if (Math.floorMod(x - f.minX() - Fault.INSET, Fault.GRID) != 0 || x > f.maxX() - Fault.INSET) {
 				continue;
 			}
-			for (int z = Math.max(f.minZ(), clip.minZ()); z <= Math.min(f.maxZ(), clip.maxZ()); z++) {
+			for (int z = z0; z <= z1; z++) {
 				if (Math.floorMod(z - f.minZ() - Fault.INSET, Fault.GRID) != 0 || z > f.maxZ() - Fault.INSET) {
 					continue;
 				}
@@ -2075,7 +2120,7 @@ public final class HollowShape implements Shape {
 				int back = Math.max(Math.max(w.ground(x + bx, z + bz), w.ground(x + 2 * bx, z + 2 * bz)), w.ground(x + 3 * bx, z + 3 * bz));
 				for (int y = ground + FOOT_UP; y <= Math.min(back, ground + FOOT_UP + FOOT_STEP); y += FOOT_STEP) {
 					if (w.inside(x, y, z) && w.get(x, y, z).isAir()) {
-						w.set(x, y, z, Fault.lightOf(Fault.LEVEL, false));
+						w.set(x, y, z, light);
 					}
 				}
 			}

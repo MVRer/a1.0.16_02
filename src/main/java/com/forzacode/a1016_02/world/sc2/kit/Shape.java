@@ -61,6 +61,24 @@ public interface Shape {
 	}
 
 	/**
+	 * Its size class (docs/SELF_CREATED_2_R4.md, D-128): how far from the spawn it may stand and how late it arrives,
+	 * fixed with its decision ({@link Decided.Decision#size}). Null by default (a test's or the gallery's own kind): no class,
+	 * no distance rule, due whenever its start chunk generates.
+	 */
+	default @org.jspecify.annotations.Nullable SizeClass sizeClass() {
+		return null;
+	}
+
+	/**
+	 * Its one lit square (docs/SELF_CREATED_2_R4.md, D-132): the chunk-aligned 16 x 16 at its way in that a kind's round 4
+	 * version lights with {@link Fault#quiet}, and where every light of its sign outside its interior stands. Null for a
+	 * kind or a version without one (round 3's signs, the gallery's own kinds).
+	 */
+	default @org.jspecify.annotations.Nullable BoundingBox quietSquare() {
+		return null;
+	}
+
+	/**
 	 * Its interior ({@code Remains.containing}); by default the whole box. Its kind's {@link Sc2Kind.Interiors} decides
 	 * the interior of a recorded place; the default one rebuilds the shape and asks this.
 	 */

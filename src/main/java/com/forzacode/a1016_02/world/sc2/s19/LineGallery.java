@@ -30,9 +30,15 @@ public final class LineGallery {
 
 	static void register() {
 		Gallery.register(new Gallery.Exhibit("19", "19", LineGallery::place));
+		// Round 4 (R4-S, D-132): the quiet sign from 64, 96, 128 and 200 at midnight.
+		Gallery.register(new Gallery.Exhibit("q19", "19", (level, origin, seed) -> place(level, origin, seed, true)));
 	}
 
 	private static Gallery.Placed place(ServerLevel level, BlockPos origin, long seed) {
+		return place(level, origin, seed, false);
+	}
+
+	private static Gallery.Placed place(ServerLevel level, BlockPos origin, long seed, boolean quiet) {
 		int ox = origin.getX();
 		int oz = origin.getZ();
 		int g = origin.getY();
@@ -54,6 +60,14 @@ public final class LineGallery {
 		int hole = middleHole(segment);
 		int holeY = shape.opening(terrain, hole)[0];
 		GalleryProps.scaleFigure(level, new BlockPos(ox + 2, Gallery.ground(level, ox + 2, hole + 3), hole + 3), 90.0F);
+		if (quiet) {
+			Live.settleLight(level, built.box());
+			// Along the line from the way in (its sign views), and square on to the way in's opening off the wall's east face.
+			List<Gallery.View> quietViews = new ArrayList<>(com.forzacode.a1016_02.world.sc2.kit.FaultGallery.quietViews(level, shape.sign(), shape.entranceFacing(), 2.0,
+					false));
+			quietViews.addAll(com.forzacode.a1016_02.world.sc2.kit.FaultGallery.quietViews(level, shape.entrance(), net.minecraft.core.Direction.EAST, 1.0, false, "side_"));
+			return new Gallery.Placed(built.box(), quietViews, List.of());
+		}
 
 		List<Gallery.View> views = new ArrayList<>();
 		int gap = segment.gapMiddle();

@@ -366,7 +366,7 @@ class SelfCreated3PyramidTestsUnit {
 	}
 
 	/**
-	 * FIX-R3-C: 16d's lit water at the strip's foot stays under a fill over itself (what the real run's check does: the
+	 * FIX-R3-C (version 6; version 7 lights no water, R4-S): 16d's lit water at the strip's foot stays under a fill over itself (what the real run's check does: the
 	 * shape filled again over the world it was built into). Every wet light stays waterlogged in the water's top cell and
 	 * no light goes into the air over one: with the fault reading its own wet light as a solid top, a second light stood
 	 * over each, the real run's "air>light" cells over 16d's water.
@@ -379,7 +379,7 @@ class SelfCreated3PyramidTestsUnit {
 		BlockPos centre = new BlockPos(16 * 350 + 8, floor + 1, 16 * 40 + 8);
 		Terrain sea = flatTerrain((x, z) -> floor, (x, z) -> water, true);
 		PyramidShape shape = new PyramidShape(new com.forzacode.a1016_02.world.sc2.kit.Start(centre, net.minecraft.core.Direction.EAST, PyramidShape.variant(1, false, true,
-				true, 1), 0x5EA1L, PyramidShape.VERSION), sea);
+				true, 1), 0x5EA1L, 6), sea);
 		Overlay first = new Overlay(flatBase(floor, water));
 		first.fill(shape, sea, NO_REGISTRIES, -64, 320, Optional.empty());
 		Overlay again = new Overlay((x, y, z) -> first.get(x, y, z));

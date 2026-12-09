@@ -18,12 +18,15 @@ import com.google.gson.annotations.SerializedName;
  * places, D-108 and D-109, stand from the world's creation, about twice as dense near home and found from far, with
  * longer visits) and lowers the minor share of {@link #laterShares} from 0.75 to 0.4 where still 0.75 (the crumbs' and
  * the depths' moments now take the wave's place a fifth of an hour: the wave stays at about one moment every two hours
- * from Proximity). A later default change adds a step to {@link #upgrade} with {@code ModConfig.Upgrades.keepOrNew} and
- * raises {@link #CURRENT}.
+ * from Proximity); 6 to 7 (R4-P) makes {@link #simRemainsShare} the share once every site of a world stands, 0.10 to 0.09
+ * (round 4's places come with the world's played hours: {@code SimFits.PLACES} gives the share of it by hour) and raises
+ * the minor share of {@link #laterShares} from 0.4 to 0.85 (the places' moments come rarely and late, so the wave is met
+ * more through its moments that need none), each only where still version 6's. A later default change adds a step to
+ * {@link #upgrade} with {@code ModConfig.Upgrades.keepOrNew} and raises {@link #CURRENT}.
  */
 public final class Sc01Config implements ModConfig.Versioned {
 	public static final String SECTION = "sc01";
-	public static final int CURRENT = 6;
+	public static final int CURRENT = 7;
 
 	public int version = 0;
 	/** Places kept per player, the oldest out. */
@@ -74,11 +77,13 @@ public final class Sc01Config implements ModConfig.Versioned {
 	/**
 	 * Dry runs: the share of director ticks spent at one of his places, at {@link #remainsFactor} (and a visit inside one
 	 * per {@code SimFits.VISIT_MINUTES} of it, {@code SimFits.visitsPerHour}). 0.06 since version 5 (the denser places,
-	 * R10-3), 0.10 since version 6 (round 3's places from creation, R3-P). The brain gives it only while the places are
-	 * awake (from Traces).
+	 * R10-3), 0.10 since version 6 (round 3's places from creation, R3-P). Since version 7 (R4-P) the share once every site
+	 * of a world stands, 0.09 (F3's explorer meets a place in 0.90 of its hours then, round 3's in every one); a dry run
+	 * takes {@code SimFits.PLACES}' share of it by the world's played hours (none before hour 2). The brain gives it only
+	 * while the places are awake (from Traces).
 	 */
 	@SerializedName("p")
-	public double simRemainsShare = 0.10;
+	public double simRemainsShare = 0.09;
 	/**
 	 * The second wave's pacing ({@link ScPacing}, docs/SELF_CREATED_2.md "Pacing"): each of its cards' own weight in a
 	 * draw (1 if missing).
@@ -88,9 +93,13 @@ public final class Sc01Config implements ModConfig.Versioned {
 	/** In Traces: the share of the ambient and the minor tier's due draws that come from the second wave, in that order. */
 	@SerializedName("r")
 	public double[] tracesShares = {0, 0};
-	/** From Proximity on: the same shares. */
+	/**
+	 * From Proximity on: the same shares. {0.3, 0.75} until version 6, {0.3, 0.4} in it (R3-P: the crumbs' and the depths'
+	 * moments took a fifth of an hour of the wave), {0.3, 0.85} since version 7 (R4-P, FIX-R4-P: those and the places'
+	 * cards come rarely and late with round 4's places, so the wave is met more through its moments that need no place).
+	 */
 	@SerializedName("s")
-	public double[] laterShares = {0.3, 0.4};
+	public double[] laterShares = {0.3, 0.85};
 	/** Minutes of a player's play between two of its moments, their own or felt. */
 	@SerializedName("t")
 	public double gapMinutes = 30;
@@ -150,7 +159,15 @@ public final class Sc01Config implements ModConfig.Versioned {
 			// 5 to 6 (R3-P): the dry runs' share of play at his places for round 3's places, and the wave's minor share from
 			// Proximity for its moments that are no card, each only where still version 5's.
 			simRemainsShare = ModConfig.Upgrades.keepOrNew(simRemainsShare, 0.06, 0.10);
-			laterShares = ModConfig.Upgrades.keepOrNew(laterShares, new double[] {0.3, 0.75}, new Sc01Config().laterShares);
+			laterShares = ModConfig.Upgrades.keepOrNew(laterShares, new double[] {0.3, 0.75}, new double[] {0.3, 0.4});
+		}
+		if (version < 7) {
+			// 6 to 7 (R4-P, FIX-R4-P): the dry runs' share of play at his places once every site stands (round 4's places come
+			// with the world's played hours) and the wave's minor share from Proximity for its moments that need no place, each
+			// only where still version 6's.
+			Sc01Config d = new Sc01Config();
+			simRemainsShare = ModConfig.Upgrades.keepOrNew(simRemainsShare, 0.10, d.simRemainsShare);
+			laterShares = ModConfig.Upgrades.keepOrNew(laterShares, new double[] {0.3, 0.4}, d.laterShares);
 		}
 		version = CURRENT;
 		return true;

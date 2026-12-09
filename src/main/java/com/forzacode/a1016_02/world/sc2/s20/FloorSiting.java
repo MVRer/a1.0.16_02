@@ -24,6 +24,9 @@ import org.jspecify.annotations.Nullable;
  * <p>Round 3 (R3-3): the sizes 192 (49 samples, relief 24 to 64), 128 (the 192's own samples), the config's side and 64 tried
  * in turn, the dry middle first, each column read once a siting (at most about 95 ground samples where every size is
  * tried); the biome tag widened to the grassy hills.
+ *
+ * <p>Round 4 (docs/SELF_CREATED_2_R4.md, D-128): a side whose class ({@link FloorShape#sizeClass}) may not stand this near
+ * the spawn or the origin is not tried.
  */
 public final class FloorSiting implements Siting {
 	/** The ground under the square varies at least its side over this (it is cut into hills, not laid on a plain) ... */
@@ -77,7 +80,13 @@ public final class FloorSiting implements Siting {
 		}
 		int side = 0;
 		Fit fit = null;
+		com.forzacode.a1016_02.world.sc2.kit.Sc34Config sites = query.snapshot().sites();
 		for (int tried : sides(config)) {
+			if (sites != null && !FloorShape.sizeClass(tried).within(
+					com.forzacode.a1016_02.world.sc2.kit.Sites.largestAround(sites, query.snapshot().spawn(), cx, cz, tried / 2 + 16))) {
+				// Round 4 (D-128): a side whose class may not stand this near the spawn; the next smaller is tried.
+				continue;
+			}
 			Fit f = fit(terrain, cx, cz, tried, FloorShape.gridOf(FloorShape.VERSION, tried));
 			if (f != null && f.fits(query.minY(), query.maxY())) {
 				side = tried;

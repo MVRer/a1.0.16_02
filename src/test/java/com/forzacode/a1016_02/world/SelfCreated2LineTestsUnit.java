@@ -39,6 +39,31 @@ class SelfCreated2LineTestsUnit {
 	}
 
 	/**
+	 * FIX-R4-III, the review's item 11: a segment decided now stands with the clock open (2.0 played hours and Traces) and its
+	 * box far enough for the large class, whatever a large site's hour would have been (8 at the earliest, decided at the first
+	 * chunk that touches it: R4-0's rule refused nearly all for good); not with the clock shut, under Traces, or too near.
+	 */
+	@Test
+	void aSegmentStandsFromTheClocksOpeningWithNoHourOfItsOwn() {
+		com.forzacode.a1016_02.world.sc2.kit.Sc34Config sites = new com.forzacode.a1016_02.world.sc2.kit.Sc34Config();
+		Sc19Config c = new Sc19Config();
+		List<LinePlan.Segment> plan = LinePlan.of(42L, 7L, c, -64, 319);
+		Snapshot open = new Snapshot(true, Stage.TRACES, BlockPos.ZERO, 42L, 7L, Map.of(), true, sites.openHours, sites);
+		for (LinePlan.Segment s : plan) {
+			assertTrue(LineFeature.farEnough(sites, s.box(), BlockPos.ZERO), s.arm() + " nearer than the large class");
+			double hour = com.forzacode.a1016_02.world.sc2.kit.Sites.hour(sites, com.forzacode.a1016_02.world.sc2.kit.SizeClass.LARGE, s.seed(),
+					com.forzacode.a1016_02.world.sc2.kit.Sites.distance(s.box(), BlockPos.ZERO));
+			assertTrue(hour > open.hours() && LineFeature.stands(open, s), s.arm() + " not standing at the clock's opening (a large site's hour " + hour + ")");
+			assertTrue(!LineFeature.stands(open.withHours(sites.openHours - 0.01), s), s.arm() + " standing with the clock shut");
+			assertTrue(!LineFeature.stands(new Snapshot(true, Stage.ALONE, BlockPos.ZERO, 42L, 7L, Map.of(), true, 99.0, sites), s),
+					s.arm() + " standing under Traces");
+			BlockPos near = s.box().getCenter();
+			assertTrue(!LineFeature.stands(new Snapshot(true, Stage.TRACES, near, 42L, 7L, Map.of(), true, 99.0, sites), s),
+					s.arm() + " standing nearer the spawn than the large class");
+		}
+	}
+
+	/**
 	 * One segment per half-axis, on the axis, from {@code b} plus up to {@code c} out, {@code d} to {@code e} long, the same
 	 * for the same seed and salt and not for another salt; laid out on the chunk grid: ribs on every multiple of 16 (heavy
 	 * on 128), two to four bare bays at each end, the openings in the middle of every third bay and never near the cut,
@@ -309,7 +334,8 @@ class SelfCreated2LineTestsUnit {
 		Map<Long, List<SelfCreated3FindTests.Place>> recorded = recordedPlaces();
 		assertTrue(recorded.keySet().equals(new HashSet<>(lineWorldSeeds(3))), "the fixture's worlds: " + recorded.keySet());
 		LevelHeightAccessor height = LevelHeightAccessor.create(-64, 384);
-		Sc19Config c = new Sc19Config();
+		// The fixture is round 3's places and line (round 4 moved both out; the clearance is the same).
+		Sc19Config c = SelfCreated4FindTests.r3Line();
 		long[] tally = new long[10];
 		List<String> wrong = new ArrayList<>();
 		for (long seed : lineWorldSeeds(3)) {

@@ -57,6 +57,11 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
  * line table (no footing: R3-C measures T5 with the real lines). Prints to the log (debug) and
  * {@code build/sc3find.txt}; asserts nothing on the numbers (the report does), only that it ran. Also, when asked, the
  * kit's own costs ({@code -Da1016_02.sc3cost=true}).
+ *
+ * <p>Round 4 (docs/SELF_CREATED_2_R4.md) retired T1 to T6: {@link SelfCreated4FindTests} measures F1, F2 and F5. This
+ * survey is kept as round 3's record, its "after" pinned to round 3's numbers as shipped ({@link #after}: the sets, the
+ * R0s, the spacing rule at 96, no class and no clock), so it, and the line's fixture that reads it
+ * ({@code SelfCreated2LineTests}), measure what they always measured whatever this build's numbers are.
  */
 public class SelfCreated3FindTests {
 	static final String PROPERTY = "a1016_02.sc3find";
@@ -68,10 +73,17 @@ public class SelfCreated3FindTests {
 	record Place(String kind, int x, int z, BoundingBox box, ChunkPos chunk) {
 	}
 
-	/** The numbers of one era: each set's placement and each kind's R0. */
+	/** The numbers of one era: each set's placement and each kind's R0, the line's, the spacing rule's distance. */
 	record Era(String name, Map<String, StructurePlacement> placements, Map<String, Integer> r0, int lineFrom, int lineMin, int lineMax, boolean avoid,
-			boolean spaced) {
+			boolean spaced, int near) {
+		Era(String name, Map<String, StructurePlacement> placements, Map<String, Integer> r0, int lineFrom, int lineMin, int lineMax, boolean avoid,
+				boolean spaced) {
+			this(name, placements, r0, lineFrom, lineMin, lineMax, avoid, spaced, ROUND3_NEAR);
+		}
 	}
+
+	/** Round 3's spacing rule (its {@code Decided.NEAR}; 640 since round 4). */
+	static final int ROUND3_NEAR = 96;
 
 	@GameTest(environment = ENV, maxTicks = 200)
 	public void theFindTargetsWhenAsked(GameTestHelper helper) {
@@ -104,7 +116,7 @@ public class SelfCreated3FindTests {
 				Sc2RealNoise.World world = Sc2RealNoise.of(level, w[0], Sc2RealNoise.PRESETS.get(w[0]), seed, -64, 384);
 				ChunkPos origin = world.generator().getOrigin(world.random());
 				BlockPos spawn = new BlockPos(origin.getMinBlockX() + 8, 64, origin.getMinBlockZ() + 8);
-				Snapshot snapshot = new Snapshot(true, com.forzacode.a1016_02.core.Stage.TRACES, spawn, seed, 7L, Sc2RealNoise.snapshot(seed).configs(), true);
+				Snapshot snapshot = new Snapshot(true, com.forzacode.a1016_02.core.Stage.TRACES, spawn, seed, 7L, SelfCreated4FindTests.r3Configs(), true);
 				Map<String, Optional<Place>> sited = new ConcurrentHashMap<>();
 				List<Era> eras = new ArrayList<>(List.of(before, after));
 				for (String spec : System.getProperty("a1016_02.sc3try", "").split(";")) {
@@ -165,18 +177,18 @@ public class SelfCreated3FindTests {
 				salt, zone, spacing, separation, RandomSpreadType.LINEAR);
 	}
 
-	/** Round 3's: the registry's sets and each kind's config. */
+	/**
+	 * Round 3's numbers as shipped (pinned since round 4, {@link SelfCreated4FindTests#r3}): its sets, each kind's R0 and
+	 * the line's, the spacing rule at {@value #ROUND3_NEAR}. A snapshot for it carries {@link SelfCreated4FindTests#r3Configs}.
+	 */
 	static Era after(ServerLevel level, Map<String, Holder<Structure>> structures) {
-		Map<String, StructurePlacement> p = new LinkedHashMap<>();
+		SelfCreated4FindTests.Era r3 = SelfCreated4FindTests.r3(level);
 		Map<String, Integer> r0 = new HashMap<>();
-		for (String id : List.of("s16", "s17", "s18", "s20")) {
-			p.put(id, Sc2RealNoise.placement(level, structures.get(id)));
-		}
 		for (String id : List.of("s16", "s16d", "s17", "s18", "s20")) {
-			r0.put(id, Sc2Kind.get(id).gates().minOriginDistance());
+			r0.put(id, ((Sc2Kind.Gates) r3.configs().get(id)).minOriginDistance());
 		}
-		Sc19Config c19 = new Sc19Config();
-		return new Era("after", p, r0, c19.startMin, c19.lengthMin, c19.lengthMax, true, true);
+		Sc19Config c19 = r3.line();
+		return new Era("after", new LinkedHashMap<>(r3.placements()), r0, c19.startMin, c19.lengthMin, c19.lengthMax, true, true, ROUND3_NEAR);
 	}
 
 	/**
@@ -248,26 +260,26 @@ public class SelfCreated3FindTests {
 				}
 			});
 		}
-		return era.spaced() ? spaced(out, world.seed()) : new ArrayList<>(out);
+		return era.spaced() ? spaced(out, world.seed(), era.near()) : new ArrayList<>(out);
 	}
 
 	/**
-	 * The kit's spacing rule ({@code Decided.yields}) as worldgen meets it: in order of precedence, every place that no
-	 * place already kept comes within {@code Decided.NEAR} of.
+	 * The kit's spacing rule ({@code Decided.yields}) as worldgen meets it at {@code near} (round 3's: 96): in order of
+	 * precedence, every place that no place already kept comes within {@code near} of.
 	 */
-	static List<Place> spaced(List<Place> places, long seed) {
+	static List<Place> spaced(List<Place> places, long seed, int near) {
 		List<Place> sorted = new ArrayList<>(places);
 		sorted.sort((a, b) -> Long.compare(Decided.priority(seed, b.kind(), b.chunk(), b.box()), Decided.priority(seed, a.kind(), a.chunk(), a.box())));
 		List<Place> kept = new ArrayList<>();
 		for (Place p : sorted) {
-			boolean near = false;
+			boolean close = false;
 			for (Place k : kept) {
-				if (Decided.near(p.box(), k.box())) {
-					near = true;
+				if (SelfCreated4FindTests.gap(p.box(), k.box()) < near) {
+					close = true;
 					break;
 				}
 			}
-			if (!near) {
+			if (!close) {
 				kept.add(p);
 			}
 		}
