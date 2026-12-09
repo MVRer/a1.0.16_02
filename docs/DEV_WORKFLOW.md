@@ -62,6 +62,14 @@ process's CPU too) in `#` lines at the end. The JUnit report's `time` is the who
 to 50 tests together), so it is not a test's cost. World generation, light and IO run on other threads and are not
 credited to a test: a test whose `wall_ms` is far above its `cpu_ms` is waiting on them.
 
+**Budgets relative to the machine.** The CPU-time budgets of VerifyScCostTests, VerifySc2CostTests and VerifyV12DigTests
+were written on the Mac; GitHub's runners spend 3 to 4 times as much on the same code. `core/CostBudget` times a fixed
+reference workload (allocation, maps and lists of positions, int and double math, block state checks) once per test
+server on the server thread (`CpuClock`, warmed up, the 5th percentile of 200 short rounds) and divides it by the Mac's
+(`MAC_REFERENCE_US`): the machine factor. A budget is `budget * max(1, factor)`, never looser than written on the Mac or
+anything faster. The log line `[verify] cost reference` gives the factor; every failure message states it and the
+effective budgets. Counts, sizes and tick limits are not scaled. If the Mac changes, re-measure the constant there.
+
 ## Shards
 
 Off by default (one server). `./gradlew runGameTest -Pshards=2` (or `build -Pshards=2`) without `-Ptests` splits the

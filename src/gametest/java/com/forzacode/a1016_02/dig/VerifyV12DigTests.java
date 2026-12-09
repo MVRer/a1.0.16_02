@@ -3,6 +3,7 @@ package com.forzacode.a1016_02.dig;
 import java.util.Locale;
 
 import com.forzacode.a1016_02.A1016_02;
+import com.forzacode.a1016_02.core.CostBudget;
 import com.forzacode.a1016_02.core.CpuClock;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -50,7 +51,8 @@ public class VerifyV12DigTests {
 				CpuClock.kind(), String.format(Locale.ROOT, "%.2f", detectMicros), String.format(Locale.ROOT, "%.2f", perTickPerPlayer),
 				String.format(Locale.ROOT, "%.2f", checkMicros));
 		// A tick is 50 000 us: even 10 players underground at once should cost well under 1% of it.
-		helper.assertTrue(perTickPerPlayer * 10 < 500.0, "the detector costs " + perTickPerPlayer + " us per player per tick");
+		helper.assertTrue(perTickPerPlayer * 10 < CostBudget.of(500.0), "the detector costs " + perTickPerPlayer + " us per player per tick, "
+				+ perTickPerPlayer * 10 + " us for 10 players (" + CostBudget.note(500.0) + ")");
 		helper.succeed();
 	}
 }
