@@ -92,6 +92,27 @@ so a check that needs neither doesn't pay for them.
 - A unit test moved down from a game test class `X` goes in `XUnit` in the same package, with every assertion kept.
 - The unit layer's JVM takes a machine-wide slot (at most 2, `-Pslots.units=<n>`), like the test servers.
 
+## Writing tests
+
+Most of a test round's time is waiting for the game test suite, so every new test is written to cost little:
+
+1. **Decide apart from the world.** A feature's choices (where, when, which, how big) are plain functions of their
+   inputs (seed or `RandomSource`, heights, state) returning a result; the world only carries the result out. Test the
+   choices in the unit layer (`./gradlew test`, `testing.Mc`, `testing.Sweep`), as exhaustively as you like.
+2. **One small game test per wiring.** A game test checks that the real world calls the function and applies its result
+   (one representative case), not every case again. A new game test needs a reason a unit test can't do it.
+3. **Never wait a fixed number of ticks.** Wait on the condition the check reads: `succeedWhen`/`until`, light settled
+   (`Live.settleLight`), chunks loaded (`TestChunks.load`, which also runs the chunk system's queued work so a new
+   entity is visible). A fixed wait passes on a fast machine and fails on a busy CI runner.
+4. **Leave nothing behind.** No static state without a reset, no chunk tickets left on, no entities outside the test's
+   area. Run order changes between runs and shards.
+5. **Read in recorded data, not regenerated worlds.** When a check needs the generator's answers in bulk, record them
+   once into a fixture under `src/test/resources` (with a when-asked game test that re-records it) and check against
+   that in the unit layer (see `SelfCreated2HeightsTests`'s oracle).
+6. **Look at the cost before merging.** `build/gametest-cpu.csv` (and CI's job summary: the 10 most expensive tests of
+   each shard) shows what a new test costs. Over a second of server-thread CPU, or a `wall_ms` far above its `cpu_ms`
+   (waiting on world generation or light), needs a look before it goes in.
+
 ## CI
 
 **CI is the gate for the whole game test suite.** Locally, run `tools/check.sh`: the unit tests plus the game tests of

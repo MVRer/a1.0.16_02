@@ -41,5 +41,19 @@ final class TestChunks {
 		for (ChunkPos chunk : chunks) {
 			level.getChunk(chunk.x(), chunk.z());
 		}
+		settle(level);
+	}
+
+	/**
+	 * Runs the chunk system's queued main-thread work until none is left (at most 10 s). A chunk is returned once it is
+	 * generated, but the step that makes its entity section visible to the level's entity lookups is queued after that; a
+	 * test that adds an entity and looks it up straight away could otherwise miss it on a busy machine (a CI flake in
+	 * SelfCreated2PyramidTests). Waits for nothing the chunks don't already have queued, so it can't hang.
+	 */
+	static void settle(ServerLevel level) {
+		long until = System.nanoTime() + 10_000_000_000L;
+		while (level.getChunkSource().pollTask() && System.nanoTime() < until) {
+			// keep draining
+		}
 	}
 }

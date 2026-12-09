@@ -110,6 +110,30 @@ jobs:
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('### Failed game tests\n\n' + ('\n'.join(f'- {l}' for l in lines) or 'none found in the report') + '\n')
           PY
+      # What each test cost (build/gametest-cpu*.csv, docs/DEV_WORKFLOW.md "Cost per test"): the 10 most expensive in the
+      # job summary, so a new heavy test shows up on its PR.
+      - name: cost summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv, glob, os
+          rows, foot = [], []
+          for path in sorted(glob.glob('build/gametest-cpu*.csv')):
+              for line in open(path):
+                  if line.startswith('#'):
+                      foot.append(line[1:].strip())
+                  elif not line.startswith('id,') and line.strip():
+                      r = next(csv.reader([line]))
+                      rows.append((float(r[1]), int(float(r[2])), float(r[3]), r[0].split(':', 1)[-1]))
+          if not rows:
+              raise SystemExit
+          rows.sort(reverse=True)
+          out = ['### Most expensive game tests (server-thread CPU)', '', '| CPU ms | wall ms | ticks | test |', '|---:|---:|---:|---|']
+          out += [f'| {c:.0f} | {w:.0f} | {t} | `{n}` |' for c, t, w, n in rows[:10]]
+          out += ['', f'{len(rows)} tests, {sum(r[0] for r in rows) / 1000:.1f} s CPU in all.', ''] + [f'- {f}' for f in foot]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n'.join(out) + '\n')
+          PY
       - name: capture game test report
         if: always()
         uses: actions/upload-artifact@v7
