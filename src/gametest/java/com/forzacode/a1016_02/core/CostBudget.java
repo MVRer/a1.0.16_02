@@ -26,7 +26,7 @@ import net.minecraft.world.phys.Vec3;
 public final class CostBudget {
 	/**
 	 * The reference round's CPU time on the owner's Mac (Apple M5), in microseconds: in the cost shard's test server (fresh
-	 * JVMs, other builds running, 2026-12-09) it measured 316 to 353, so the Mac's factor is about 0.93 to 1.04.
+	 * JVMs, other builds running, 2026-12-09) it measured 316 to 380, so the Mac's factor is about 0.93 to 1.12.
 	 */
 	static final double MAC_REFERENCE_US = 340.0;
 	/**
