@@ -15,6 +15,7 @@ import com.forzacode.a1016_02.core.HerobrineState;
 import com.forzacode.a1016_02.core.ModConfig;
 import com.forzacode.a1016_02.core.Services;
 import com.forzacode.a1016_02.core.TraceService;
+import com.forzacode.a1016_02.world.sc2.kit.Live;
 
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 
@@ -29,6 +30,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -65,9 +67,16 @@ public class GlimpseGameTests extends TwoPlayerFigureGameTests {
 	 */
 	private static GameTestSequence afterTheLightSettles(GameTestHelper helper) {
 		BlockPos feet = BlockPos.containing(helper.absoluteVec(SPOT));
-		return helper.startSequence().thenWaitUntil(() -> helper.assertTrue(helper.getLevel().getBrightness(LightLayer.SKY, feet) == 0
+		return helper.startSequence().thenExecute(() -> settle(helper)).thenWaitUntil(() -> helper.assertTrue(helper.getLevel().getBrightness(LightLayer.SKY, feet) == 0
 				&& helper.getLevel().getBrightness(LightLayer.SKY, feet.above()) == 0, "the tunnel's light has not settled yet: sky "
 				+ helper.getLevel().getBrightness(LightLayer.SKY, feet) + " at the spot"));
+	}
+
+	/** Lets the light engine finish what the blocks just placed queued, instead of reading light at a fixed tick. */
+	private static void settle(GameTestHelper helper) {
+		BlockPos from = helper.absolutePos(new BlockPos(0, 0, 7));
+		BlockPos to = helper.absolutePos(new BlockPos(23, 4, 13));
+		helper.assertTrue(Live.settleLight(helper.getLevel(), BoundingBox.fromCorners(from, to)), "the light did not settle");
 	}
 
 	private static Watchers watching(GameTestHelper helper, ServerPlayer... players) {
@@ -164,6 +173,7 @@ public class GlimpseGameTests extends TwoPlayerFigureGameTests {
 					// A torch on the floor beside the spot: once its light is there, the spot is too light.
 					helper.setBlock(18, 1, 10, Blocks.TORCH);
 				})
+				.thenExecute(() -> settle(helper))
 				.thenWaitUntil(() -> helper.assertTrue(helper.getLevel().getBrightness(LightLayer.BLOCK, feet) > 3, "the torch's light is not there yet"))
 				.thenExecute(() -> {
 					GlimpseFigure.Check lit = GlimpseFigure.check(away, spot, watching(helper, away), false, loaded);
@@ -218,6 +228,7 @@ public class GlimpseGameTests extends TwoPlayerFigureGameTests {
 					}
 					helper.setBlock(18, 1, 10, Blocks.TORCH);
 				})
+				.thenExecute(() -> settle(helper))
 				.thenWaitUntil(() -> helper.assertTrue(helper.getLevel().getBrightness(LightLayer.BLOCK, feet) > 3, "the torch's light is not there yet"))
 				.thenExecute(() -> {
 					int light = Math.max(helper.getLevel().getMaxLocalRawBrightness(feet), helper.getLevel().getMaxLocalRawBrightness(feet.above()));
