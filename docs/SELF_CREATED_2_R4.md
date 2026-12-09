@@ -39,13 +39,31 @@ fix is neither R2 nor R3: places must be able to **arrive in land that already e
 | --- | --- | --- |
 | D-125 | **Places arrive with play.** Every candidate site has an arrival hour (below). Worldgen builds a site only if the world's clock has reached it; otherwise the site is kept as *pending*. A pending site whose hour has come is built at runtime into the existing land, out of everyone's view, far from every base (the *arrival*, R4-1). Supersedes D-108 ("from creation") and amends D-093 ("nothing generated at runtime") for the places and their crumbs only | His item 3 and 5. "It was not there yesterday" is the base mod's whole grammar (he was here while you were away) at the scale of the places |
 | D-126 | **Nothing in the first hours.** No place and no crumb, by worldgen or arrival, before the world is at Traces **and** has 2.0 played hours. A new world's first walk is vanilla | His item 1. Dread needs a baseline of normal |
-| D-127 | **Far fewer.** Final density (every site arrived) about 1 place a km² of land from 900 to 3 000 from spawn (was 3.3), none within 600 of spawn, no two boxes within 256 | His item 1 and 4 |
+| D-127 | **Far fewer.** Final density (every site arrived) about 1 place a km² of land from 900 to 3 000 from spawn (was 3.3), none within 600 of spawn, no two places within 640 of each other (the kit's spacing rule, `Decided.NEAR`, raised from 96: candidates may stay dense, the rule thins them deterministically) | His item 1 and 4 |
 | D-128 | **Bigger is farther and later.** Each kind and size has a size class with a minimum distance from spawn and a minimum arrival hour (table below) | His item 6; and a huge thing near home in hour 3 has nowhere left to go |
 | D-129 | **It comes closer.** Among sites of one size class, the arrival hour rises as the distance to spawn falls inside the class's band: far ones first, the ones nearest home last | Escalation the player can feel across sessions |
-| D-130 | **Arrivals are aimed and rationed.** At most one arrival per 2 played hours and per in-game day; the scheduler prefers a due pending site within 300 of where a participant has walked in the last 3 played hours (and still out of view now), so an arrival is met, not wasted. The first arrival of a world is forced between hour 2.5 and 4: the nearest eligible small site in travelled land | D-107's lesson holds (rarity alone is not the goal: meeting it is), without spam |
+| D-130 | **Arrivals are aimed and rationed.** At most one arrival per 2 played hours and per in-game day; the scheduler prefers a due site within 300 of where a participant has walked in the last 3 played hours (and still out of view now), so an arrival is met, not wasted. If the ration allows, the last arrival is over 4 played hours old and no due site is near a path, it advances the hour of a deferred site near a path whose class's earliest hour has passed. The first arrival of a world is forced between hour 2.5 and 4 the same way: among small sites near a travelled path, the one farthest from home (D-129 holds) | D-107's lesson holds (rarity alone is not the goal: meeting it is), without spam |
 | D-131 | **Crumbs v2: his original brief.** One line a place at most, for about half the places; single old blocks only (round 3's *far* tier objects), 96 to 144 apart, wandering up to 12 either side of the line, no glowstone, no lit holes, no dead ground, no canopy holes, no mid or near tier; a redstone torch on at most one in three; the line starts 96 from the place and is at most 480 long. A crumb line exists only for a place that exists (worldgen with it, or laid at its arrival) | His item 2 and R3's item 7, read again: "a path you hardly notice, very far apart ... could pass for normal, but a bit suspicious" |
 | D-132 | **Quiet signs.** The lighting fault is one chunk-aligned 16 x 16 at the way in only (no lit floors, no lit strips of sea, no line of lit squares), level lowered so it reads at 64 to 96 at night and not at 200. The day cuts stay. Apex lights stay on the large and huge classes only | His item 5: "way too obvious" |
 | D-133 | **Old worlds.** Chunks already generated keep what they have. Decisions already kept as *made* stay made (their crumbs stay v1). New decisions follow this round. Mariano tests on a new world | D-117 |
+
+## A site's states (R4-0; exact, because three askers race)
+
+1. **Undecided.** Nobody asked yet.
+2. **Decided, start chunk not generated.** The siting answer is kept (as today), with its class and arrival hour.
+   `h >= a` is evaluated **when the start chunk generates**, never earlier: `/locate`, a crumb or a test asking first
+   must not freeze it either way.
+3. **Deferred.** The start chunk generated while `h < a` (or the clock shut): no start. Saved as its own flag in
+   `Sc2Data` (today's `Decided` cannot tell). Only an arrival can build it.
+4. **Built** (by worldgen in state 2 with `h >= a`, or by an arrival from state 3): known, as today.
+5. **Refused for good** (siting, or an arrival's permanent refusal).
+
+In states 2 and 3 the site is invisible to `/locate`, the crumbs, `Remains.known`, the answers and the director, but it
+**does** count for the spacing rule. Large and huge sites are **worldgen-only** unless the spike (R4-X) clears them: a
+deferred large or huge site is refused for good.
+
+Every number of this round (clock-open hour, the hours' table, the ration, the path radius, distances) is config
+(`sections.sc34`, opaque keys, versioned), so a playtest can retune without a rebuild.
 
 ## The clock
 
@@ -83,11 +101,14 @@ about hour 28 to 40, the near ones late.
 - **Which.** Due pending sites, ordered: within 300 of a participant's travelled path of the last 3 played hours
   first (a coarse per-region trail kept in memory and saved small), then by arrival hour.
 - **Where it may.** Never: any participant within 320 of the box (horizontally) or the box inside any participant's
-  view distance plus 32; any base (`Bases`) within 256 of the box; any chunk of the box with vanilla `InhabitedTime`
-  over 6 000 ticks (somebody lives or works there: the site is refused for good); a block entity a player could own in
-  the box (a chest, a furnace, a bed, a sign: refused for good); the Nether, the End. A site not buildable now waits.
-- **How.** The shape is the one `Decided` made over the noise (the same blocks worldgen would write). Written chunk by
-  chunk through `Writer` under tickets, a time budget of 6 ms a tick, at most 2 chunks a tick; ungenerated chunks of the
+  view distance plus 32; any base (`Bases`) within 256 of the box; any block a player placed or broke in the box or within 8 of it, by the mod's own tracker (`TrapContext.placedByPlayer` and what 32c
+  uses for "never within 8 of a block a player placed"; `TraceService`'s vetoes apply): refused for good; any chunk of
+  the box with vanilla `InhabitedTime` over a threshold R4-1 sets after checking how 26.3 accrues it (it must not
+  refuse land a player merely walked through); the Nether, the End. A site not buildable now waits.
+- **How.** The shape is the one `Decided` made over the noise (the same blocks worldgen would write), built through a
+  real `StructureStart` attached to its chunks with their references (`Live.startOf` and `Live.placeStart` are
+  worldgen's own path on a `ServerLevel`), so whatever reads vanilla starts (spawn overrides, `Visits`, 33's spawning,
+  `/locate`) sees an arrived place as a generated one. Written chunk by chunk under tickets, a time budget and chunks a tick set from the spike's measurements (R4-X; first guess 1 chunk a tick); ungenerated chunks of the
   box are generated first, a few a tick. Progress is saved per chunk (resumable after a restart; a half-built place is
   finished before anything else). If a participant comes within 192 while it builds, the rest is written at once.
   Vegetation the box cuts (a tree's top with no trunk, leaves over the box) is removed as worldgen leaves none. Light
@@ -122,14 +143,14 @@ lit sea, 19's lit pairs, 16's lit strip: gone in the new versions. Apex light: l
 ## Densities (R4-0; D-127)
 
 Start from: 17 random spread 30 / 12; 18 32 / 14; 20 44 / 18; rays 4, first 640, step 832; 19 from 1 800. The kit's
-spacing rule: no two boxes within 256. R4-0 measures and moves them to hold the targets.
+spacing rule at 640 (D-127); candidates may stay near round 3's density if the rule and the hours give F2. R4-0 measures and moves them to hold the targets.
 
 ## Targets (measured; `world.SelfCreated4FindTests`, when asked, 20 default worlds)
 
 - **F1 the first walk.** In a new world (clock shut): zero places and zero crumbs generated, any path. And with
   the clock open at `h` 2.0: zero places within 600 of spawn in every world.
 - **F2 not too many.** Every site arrived: 0.7 to 1.3 places a km² of land from 900 to 3 000; at most 2 places within
-  1 000 of spawn in 95 % of worlds; no two boxes within 256.
+  1 000 of spawn in 95 % of worlds; no two places within 640.
 - **F3 by the hour.** The explorer model (R3's T4 player, sessions of 60 minutes from home, arrivals simulated with
   D-130's rules): a place met (within 96 of its box) by nobody before hour 2.0; by hour 6 by at least 60 %; by hour 12
   by at least 90 %. Places within 1 500 of home at hour 5 / 15 / 30: median 1 / 3 / 6 (within one either way).
@@ -157,12 +178,16 @@ As D-103: ids and config keys opaque; nothing here is told to Mariano beyond "do
 | task | branch | owns | wave | model |
 | --- | --- | --- | --- | --- |
 | R4-0 kit | `sc4/kit` | the clock, the arrival hour and pending state in `Decided` / `Snapshot` / `Sc2Structure` / `Sc2Data`, size classes and distances in every kind's siting and config, structure set numbers, the 256 rule, `SelfCreated4FindTests` (F1, F2, F5), R3's find tests re-targeted | 1 | opus |
+| R4-X spike | `sc4/spike` | measure only: each kind at each size built live into real generated terrain (`-Pask=sc2real`): ms a chunk on the server thread, light settle, what the box edges, fluids, caves and trees look like; says which classes may arrive at runtime and at what budget. Throwaway code, a report appended here | 1 | opus |
 | R4-1 arrivals | `sc4/arrivals` | `world.sc2.arrive/**`: the scheduler, the trail, the runtime builder, its saves, the `Live` source rule, its tests and a gallery exhibit; F3 | 2 | opus |
-| R4-C crumbs | `sc4/crumbs` | `world.sc2.s32/**` v2, `sc32` v2, the runtime laying entry point, F4's crumb half, F6 | 2 | opus |
+| R4-C crumbs | `sc4/crumbs` | `world.sc2.s32/**` v2, `sc32` v2, the runtime laying entry point, F4's crumb half, F6 | 1 | opus |
 | R4-S signs | `sc4/signs` | `kit.Fault` and each kind's sign blocks, new shape versions, the gallery's night views | 2 | opus |
 | R4-P pace | `sc4/pace` | `sc01` and the pacing tests | 3 | opus |
 | R4-A review, fixes | `sc4/fix-*` | a fresh reader over the merged branch against this file | 4 | opus (review), opus (fixes) |
 | R4-V verify, jar | | `tools/check.sh`, CI's full suite, the jar | 5 | sonnet |
+
+After wave 1 (R4-0 and R4-C merged and green): a preview jar. Until R4-1 lands, land generated before a site's hour
+stays empty (the arrivals fill it).
 
 Each task: branch from `self-created` (wave 2 and later from `self-created` after the earlier wave's merge), unit tests
 and the changed packages' game tests locally (`tools/check.sh`, `--max-workers=2`), an "As built" section appended
