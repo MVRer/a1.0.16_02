@@ -356,9 +356,17 @@ def testPatterns = providers.gradleProperty("tests").getOrElse("").split(",").co
 if (testPatterns.size() > 1) {
 	testPatterns = [testPatterns.join(",")]
 }
-// -Pshard=<i>/<n> (CI's matrix): run only shard i of n, in runGameTest's own server.
+// -Pshard=<i>/<n> (CI's matrix): run only shard i of n, in runGameTest's own server. The classes that check the mod's
+// CPU cost against a budget are in no shard: -Pshard=cost runs only them, in a server of their own (CI's "cost tests"
+// job), so heavy world tests on the same machine can't push them over their budget.
+def costClasses = ["VerifyScCostTests", "VerifySc2CostTests", "VerifyV12DigTests"]
 def oneShard = providers.gradleProperty("shard").orNull
-def shardCount = oneShard != null ? (oneShard.split("/")[1] as Integer) : providers.gradleProperty("shards").map { it as Integer }.getOrElse(1)
+def costOnly = oneShard == "cost"
+def toGlob = { String cls -> "a1016_02_gametest:" + cls.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_*" }
+if (costOnly && testPatterns.isEmpty()) {
+	testPatterns = [costClasses.collect { toGlob(it) }.join(",")]
+}
+def shardCount = (oneShard != null && !costOnly) ? (oneShard.split("/")[1] as Integer) : providers.gradleProperty("shards").map { it as Integer }.getOrElse(1)
 if (testPatterns.isEmpty() && shardCount > 1) {
 	def registered = new groovy.json.JsonSlurper().parseText(providers.fileContents(
 			layout.projectDirectory.file("src/gametest/resources/fabric.mod.json")).asText.get()).entrypoints."fabric-gametest"
@@ -371,11 +379,12 @@ if (testPatterns.isEmpty() && shardCount > 1) {
 	def loads = (0..<shardCount).collect { 0.0d }
 	def globs = (0..<shardCount).collect { [] }
 	registered.collect { String fq -> fq.substring(fq.lastIndexOf('.') + 1) }
+			.findAll { oneShard == null || !costClasses.contains(it) }
 			.sort { a, b -> weightOf(b) <=> weightOf(a) ?: a <=> b }
 			.each { String cls ->
 				int i = (0..<shardCount).min { loads[it] }
 				loads[i] += weightOf(cls)
-				globs[i] << "a1016_02_gametest:" + cls.replaceAll("([a-z])([A-Z])", '$1_$2').toLowerCase(Locale.ROOT) + "_*"
+				globs[i] << toGlob(cls)
 			}
 	testPatterns = oneShard != null ? [globs[(oneShard.split("/")[0] as Integer) - 1].join(",")]
 			: ["minecraft:always_pass"] + globs.collect { it.join(",") }

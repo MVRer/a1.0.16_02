@@ -62,6 +62,14 @@ process's CPU too) in `#` lines at the end. The JUnit report's `time` is the who
 to 50 tests together), so it is not a test's cost. World generation, light and IO run on other threads and are not
 credited to a test: a test whose `wall_ms` is far above its `cpu_ms` is waiting on them.
 
+**Budgets relative to the machine.** The CPU-time budgets of VerifyScCostTests, VerifySc2CostTests and VerifyV12DigTests
+were written on the Mac; GitHub's runners spend 3 to 4 times as much on the same code. `core/CostBudget` times a fixed
+reference workload (allocation, maps and lists of positions, int and double math, block state checks) once per test
+server on the server thread (`CpuClock`, warmed up, the 5th percentile of 200 short rounds) and divides it by the Mac's
+(`MAC_REFERENCE_US`): the machine factor. A budget is `budget * max(1, factor)`, never looser than written on the Mac or
+anything faster. The log line `[verify] cost reference` gives the factor; every failure message states it and the
+effective budgets. Counts, sizes and tick limits are not scaled. If the Mac changes, re-measure the constant there.
+
 ## Shards
 
 Off by default (one server). `./gradlew runGameTest -Pshards=2` (or `build -Pshards=2`) without `-Ptests` splits the
@@ -92,6 +100,27 @@ so a check that needs neither doesn't pay for them.
 - A unit test moved down from a game test class `X` goes in `XUnit` in the same package, with every assertion kept.
 - The unit layer's JVM takes a machine-wide slot (at most 2, `-Pslots.units=<n>`), like the test servers.
 
+## Writing tests
+
+Most of a test round's time is waiting for the game test suite, so every new test is written to cost little:
+
+1. **Decide apart from the world.** A feature's choices (where, when, which, how big) are plain functions of their
+   inputs (seed or `RandomSource`, heights, state) returning a result; the world only carries the result out. Test the
+   choices in the unit layer (`./gradlew test`, `testing.Mc`, `testing.Sweep`), as exhaustively as you like.
+2. **One small game test per wiring.** A game test checks that the real world calls the function and applies its result
+   (one representative case), not every case again. A new game test needs a reason a unit test can't do it.
+3. **Never wait a fixed number of ticks.** Wait on the condition the check reads: `succeedWhen`/`until`, light settled
+   (`Live.settleLight`), chunks loaded (`TestChunks.load`, which also runs the chunk system's queued work so a new
+   entity is visible). A fixed wait passes on a fast machine and fails on a busy CI runner.
+4. **Leave nothing behind.** No static state without a reset, no chunk tickets left on, no entities outside the test's
+   area. Run order changes between runs and shards.
+5. **Read in recorded data, not regenerated worlds.** When a check needs the generator's answers in bulk, record them
+   once into a fixture under `src/test/resources` (with a when-asked game test that re-records it) and check against
+   that in the unit layer (see `SelfCreated2HeightsTests`'s oracle).
+6. **Look at the cost before merging.** `build/gametest-cpu.csv` (and CI's job summary: the 10 most expensive tests of
+   each shard) shows what a new test costs. Over a second of server-thread CPU, or a `wall_ms` far above its `cpu_ms`
+   (waiting on world generation or light), needs a look before it goes in.
+
 ## CI
 
 **CI is the gate for the whole game test suite.** Locally, run `tools/check.sh`: the unit tests plus the game tests of
@@ -101,7 +130,9 @@ and leaves the suite to CI. Before merging into self-created or main, CI must be
 self-created and PRs run by themselves) or `gh workflow run build.yml --ref <branch>`, then `gh run watch`.
 
 `.github/workflows/build.yml`: job **build** (the jar and the unit tests) and job **game tests** in two shards on two
-runners at once (`./gradlew runGameTest -Pshard=<i>/2`). It runs on pull requests, on pushes to `main` and
+runners at once (`./gradlew runGameTest -Pshard=<i>/2`), plus the classes that check the mod's CPU cost against a budget
+(VerifyScCostTests, VerifySc2CostTests, VerifyV12DigTests) alone on a third runner (`-Pshard=cost`): on a shared runner,
+heavy world generation running before them could push them over their budget. It runs on pull requests, on pushes to `main` and
 `self-created`, and by hand (a "quick" switch runs only the build job). A push to any other branch runs nothing, so a
 commit never runs twice as push and PR; tags never run; docs-only changes don't run; a newer push cancels the run still
 going. Gradle and Loom's Minecraft setup are cached. The repo is public: Actions minutes are free.

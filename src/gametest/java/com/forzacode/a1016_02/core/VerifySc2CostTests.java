@@ -201,8 +201,8 @@ public class VerifySc2CostTests {
 			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost idle, 2 taking part (%s): %.2f us a tick (median %.2f, p99 %.2f, max %.2f);"
 					+ " each hook us a tick (wall time): %s", CpuClock.kind(), mean, sorted[sorted.length / 2] / 1000.0, sorted[sorted.length * 99 / 100] / 1000.0,
 					sorted[sorted.length - 1] / 1000.0, each));
-			helper.assertTrue(mean < IDLE_BUDGET_US, String.format(Locale.ROOT, "the second wave idle costs %.2f us a tick (budget %.0f): %s", mean,
-					IDLE_BUDGET_US, each));
+			helper.assertTrue(mean < CostBudget.of(IDLE_BUDGET_US), String.format(Locale.ROOT, "the second wave idle costs %.2f us a tick (%s): %s", mean,
+					CostBudget.note(IDLE_BUDGET_US), each));
 		}).thenSucceed();
 	}
 
@@ -260,7 +260,8 @@ public class VerifySc2CostTests {
 		double perPlayer = perScan / players.size();
 		A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost visits: 200 known places, 9 taking part: %.0f ns a look, %.0f ns a participant, %.0f ns"
 				+ " a server tick (a look every 20)", perScan, perPlayer, perScan / Visits.EVERY_TICKS));
-		helper.assertTrue(perPlayer < 5_000, String.format(Locale.ROOT, "a visit's look costs %.0f ns a participant over 200 places: not a lookup", perPlayer));
+		helper.assertTrue(perPlayer < CostBudget.of(5_000), String.format(Locale.ROOT, "a visit's look costs %.0f ns a participant over 200 places: not a lookup (%s)", perPlayer,
+				CostBudget.note(5_000)));
 		helper.assertTrue(events[0] == 1, "the looks fired " + events[0] + " events (one enter expected)");
 		helper.succeed();
 	}
@@ -319,9 +320,9 @@ public class VerifySc2CostTests {
 			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost scenes (%s): a ring of 14 (%d steered at the end) %.2f us a tick; a held breath of 40:"
 					+ " gathered %.0f us, held in one tick %.0f us, %.2f us a tick, let go %.0f us", CpuClock.kind(), steered, ring, breath[0], breath[1], hold, breath[3]));
 			rings.clear();
-			helper.assertTrue(ring < 500 && hold < 50 && breath[0] < 20_000 && breath[1] < 20_000,
-					String.format(Locale.ROOT, "a scene is not cheap: ring %.2f us a tick, hold %.2f us a tick, gather %.0f us, hold %.0f us", ring, hold, breath[0],
-							breath[1]));
+			helper.assertTrue(ring < CostBudget.of(500) && hold < CostBudget.of(50) && breath[0] < CostBudget.of(20_000) && breath[1] < CostBudget.of(20_000),
+					String.format(Locale.ROOT, "a scene is not cheap: ring %.2f us a tick, hold %.2f us a tick, gather %.0f us, hold %.0f us (%s)", ring, hold, breath[0],
+							breath[1], CostBudget.note(500, 50, 20_000, 20_000)));
 			p.done();
 		}).thenSucceed();
 	}
@@ -369,8 +370,8 @@ public class VerifySc2CostTests {
 			A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost hunts (%s): a pack of 5 stalking, %d steps in 400 ticks: %.2f us a tick, %.0f us a step",
 					CpuClock.kind(), steps[0], perTick, perStep));
 			helper.assertTrue(steps[0] >= 30, "the pack stepped " + steps[0] + " times in 400 ticks (every 10 expected)");
-			helper.assertTrue(perTick < 500 && perStep < 5_000, String.format(Locale.ROOT, "the pack is not cheap: %.2f us a tick, %.0f us a step", perTick,
-					perStep));
+			helper.assertTrue(perTick < CostBudget.of(500) && perStep < CostBudget.of(5_000), String.format(Locale.ROOT, "the pack is not cheap: %.2f us a tick, %.0f us a step (%s)",
+					perTick, perStep, CostBudget.note(500, 5_000)));
 			p.done();
 		}).thenSucceed();
 	}
@@ -395,7 +396,8 @@ public class VerifySc2CostTests {
 		}, 20_000);
 		A1016_02.LOGGER.info(String.format(Locale.ROOT, "[verify] sc2 cost 27's payload: %d bytes with a full hand and armour, %.1f us an encode", bytes,
 				encode / 1000.0));
-		helper.assertTrue(bytes < 1_024 && encode < 100_000, "27's payload: " + bytes + " bytes, " + encode + " ns an encode");
+		helper.assertTrue(bytes < 1_024 && encode < CostBudget.of(100_000), "27's payload: " + bytes + " bytes (budget 1024), " + encode + " ns an encode ("
+				+ CostBudget.note(100_000) + ")");
 		helper.succeed();
 	}
 

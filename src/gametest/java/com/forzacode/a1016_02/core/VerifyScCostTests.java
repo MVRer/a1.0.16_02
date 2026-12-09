@@ -74,7 +74,8 @@ public class VerifyScCostTests {
 					"[verify] cost setBlock hook (%s): nothing watched %.1f ns, %d watched (miss) %.1f ns, watched cell that holds %.1f ns; a whole setBlock %.0f ns",
 					CpuClock.kind(), idle, cells.size(), miss, hit, setBlock));
 			helper.assertTrue(changed == 0, "the measuring marked " + changed + " conversions changed");
-			helper.assertTrue(idle < 200 && miss < 300 && hit < 2000, String.format(Locale.ROOT, "the hook is not a lookup: %.1f / %.1f / %.1f ns", idle, miss, hit));
+			helper.assertTrue(idle < CostBudget.of(200) && miss < CostBudget.of(300) && hit < CostBudget.of(2000),
+					String.format(Locale.ROOT, "the hook is not a lookup: %.1f / %.1f / %.1f ns (%s)", idle, miss, hit, CostBudget.note(200, 300, 2000)));
 		} finally {
 			ledger.entries().stream().filter(e -> e.cause().equals(cause)).toList().forEach(ledger::remove);
 			for (BlockPos rel : cells) {
@@ -123,8 +124,8 @@ public class VerifyScCostTests {
 		A1016_02.LOGGER.info(String.format(Locale.ROOT,
 				"[verify] cost per call (%s): enabled() %.1f ns, 04 spawn rule (no window) %.1f ns, 06 step hook (no episode) %.1f ns; 06 tick with 8 participants %.0f ns per server tick",
 				CpuClock.kind(), enabled, spawn, step, perTick));
-		helper.assertTrue(enabled < 500 && spawn < 500 && step < 500 && perTick < 20_000,
-				String.format(Locale.ROOT, "a hook is not cheap: %.1f / %.1f / %.1f / %.0f ns", enabled, spawn, step, perTick));
+		helper.assertTrue(enabled < CostBudget.of(500) && spawn < CostBudget.of(500) && step < CostBudget.of(500) && perTick < CostBudget.of(20_000),
+				String.format(Locale.ROOT, "a hook is not cheap: %.1f / %.1f / %.1f / %.0f ns (%s)", enabled, spawn, step, perTick, CostBudget.note(500, 500, 500, 20_000)));
 		helper.succeed();
 	}
 
