@@ -101,7 +101,9 @@ and leaves the suite to CI. Before merging into self-created or main, CI must be
 self-created and PRs run by themselves) or `gh workflow run build.yml --ref <branch>`, then `gh run watch`.
 
 `.github/workflows/build.yml`: job **build** (the jar and the unit tests) and job **game tests** in two shards on two
-runners at once (`./gradlew runGameTest -Pshard=<i>/2`). It runs on pull requests, on pushes to `main` and
+runners at once (`./gradlew runGameTest -Pshard=<i>/2`), plus the classes that check the mod's CPU cost against a budget
+(VerifyScCostTests, VerifySc2CostTests, VerifyV12DigTests) alone on a third runner (`-Pshard=cost`): on a shared runner,
+heavy world generation running before them could push them over their budget. It runs on pull requests, on pushes to `main` and
 `self-created`, and by hand (a "quick" switch runs only the build job). A push to any other branch runs nothing, so a
 commit never runs twice as push and PR; tags never run; docs-only changes don't run; a newer push cancels the run still
 going. Gradle and Loom's Minecraft setup are cached. The repo is public: Actions minutes are free.

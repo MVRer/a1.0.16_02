@@ -2,7 +2,9 @@
 # - Runs on pull requests, on pushes to main and self-created, and by hand (gh workflow run build.yml --ref <branch>).
 #   A push to any other branch runs nothing, so one commit never runs twice as push + PR. Tags never run.
 # - Job "build": the jar and the unit tests (a few minutes). Job "game tests": the whole game test suite, split in two
-#   shards that run at the same time on two runners (-Pshard=i/2). A manual run can pick the quick check (build only).
+#   shards that run at the same time on two runners (-Pshard=i/2), except the tests that check the mod's CPU cost
+#   against a budget: job "cost tests" runs only those, alone on a runner of their own (-Pshard=cost), so heavy world
+#   tests can't push them over. A manual run can pick the quick check (build only).
 # - A newer push to the same branch or PR cancels the run still going; docs-only changes don't run.
 # - Gradle and Loom's Minecraft setup are cached (written only from main and self-created).
 
@@ -69,8 +71,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    name: game tests (shard ${{ matrix.shard }}/2)
+        shard: ['1/2', '2/2', 'cost']
+    name: game tests (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -88,7 +90,7 @@ jobs:
           for i in 1 2 3 4; do ./gradlew compileJava compileGametestJava compileTestJava && exit 0; echo "retry $i in $((i * 30)) s"; sleep $((i * 30)); done
           exit 1
       - name: game tests
-        run: chmod +x ./gradlew && ./gradlew runGameTest -Pshard=${{ matrix.shard }}/2
+        run: chmod +x ./gradlew && ./gradlew runGameTest -Pshard=${{ matrix.shard }}
       # The game test log only says how many tests failed; the names and messages are in the JUnit report.
       - name: list failed game tests
         if: failure()
@@ -112,7 +114,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gametest-report-shard-${{ matrix.shard }}
+          name: gametest-report-${{ strategy.job-index }}
           path: |
             build/gametest-report*.xml
             build/gametest-cpu*.csv
