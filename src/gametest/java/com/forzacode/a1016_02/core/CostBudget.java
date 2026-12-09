@@ -26,9 +26,11 @@ import net.minecraft.world.phys.Vec3;
 public final class CostBudget {
 	/**
 	 * The reference round's CPU time on the owner's Mac (Apple M5), in microseconds: in the cost shard's test server (fresh
-	 * JVMs, other builds running, 2026-12-09) it measured 316 to 380, so the Mac's factor is about 0.93 to 1.12.
+	 * JVMs, other builds running, 2026-12-09) it measured 316 to 380. The constant is the top of that range, so the Mac's
+	 * factor is at most 1.0 and its budgets are exactly the written ones; a slower machine gets proportionally more, a
+	 * faster one never less than written. That makes CI a little stricter than the Mac, never looser.
 	 */
-	static final double MAC_REFERENCE_US = 340.0;
+	static final double MAC_REFERENCE_US = 380.0;
 	/**
 	 * Reference units in one timed round: about a third of a millisecond on the Mac, well above CpuClock's resolution, and
 	 * short, so the low percentile of many rounds is the machine's speed for this thread, not a moment a busy machine slowed it.
