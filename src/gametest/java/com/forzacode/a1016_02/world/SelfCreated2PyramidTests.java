@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntBinaryOperator;
 
 import com.forzacode.a1016_02.A1016_02;
@@ -47,6 +48,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
+import net.minecraft.util.Util;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -258,6 +261,24 @@ public class SelfCreated2PyramidTests {
 		PyramidAnswers pyramid = new PyramidAnswers(new PyramidAnswers.Env(answers, server -> List.copyOf(people), lights, () -> figure, () -> config,
 				l -> place -> shape));
 		return new Rig(pyramid, answers, data, built.place(), shape, inside, people, seen, day, now, answered, config, figure);
+	}
+
+	/**
+	 * True once the level's entity lookup (what a closing asks, R12-11) finds this living thing in this cell. A chunk just
+	 * loaded shows its entities only after its promotion to full, queued on the chunk source's executor, has run: so far
+	 * it is drained here, a bounded while.
+	 */
+	private static boolean inLevel(ServerLevel level, LivingEntity entity, BlockPos cell) {
+		long until = Util.getMillis() + 10_000L;
+		while (level.getEntitiesOfClass(LivingEntity.class, new AABB(cell), e -> e == entity).isEmpty()) {
+			if (Util.getMillis() > until) {
+				return false;
+			}
+			if (!level.getChunkSource().pollTask()) {
+				LockSupport.parkNanos(1_000_000L);
+			}
+		}
+		return true;
 	}
 
 	private static boolean open(ServerLevel level, PyramidShape shape) {
@@ -916,6 +937,7 @@ public class SelfCreated2PyramidTests {
 			wolf.setNoAi(true);
 			wolf.snapTo(Vec3.atBottomCenterOf(shape.innerMouth().getFirst()), 0, 0);
 			level.addFreshEntity(wolf);
+			helper.assertTrue(inLevel(level, wolf, shape.innerMouth().getFirst()), "the wolf is not in the level's entities yet");
 			rig.seen().set(false);
 			rig.at(server, 20 * 90 + 100);
 			helper.assertTrue(open(level, shape) && wolf.isAlive(), "closed on the wolf");
@@ -1230,4 +1252,5 @@ public class SelfCreated2PyramidTests {
 		System.out.println("[a1016] s16 cost per chunk: " + report);
 		helper.succeed();
 	}
+
 }
